@@ -1,0 +1,11 @@
+# Do image patří jen src/ a public/. Nikdy data/ (stará SQLite DB) ani .env (hesla).
+data/
+scripts/
+node_modules/
+*.zip
+.DS_Store
+__MACOSX/
+.git/
+.env
+.env.*
+CLAUDE.md

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Přihlášení – Moje akce</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script>
+    // Stejné téma jako hlavní stránka, nastavené před vykreslením.
+    try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+</head>
+<body>
+  <main class="login">
+    <h1>Moje akce</h1>
+    <form method="post" action="/login" class="login-box">
+      <p id="login-error" class="msg error" hidden>Špatné jméno nebo heslo.</p>
+      <label>Uživatel <input name="user" autocomplete="username" required autofocus /></label>
+      <label>Heslo <input name="password" type="password" autocomplete="current-password" required /></label>
+      <button type="submit" class="primary">Přihlásit</button>
+    </form>
+  </main>
+  <script>
+    if (new URLSearchParams(location.search).has("chyba")) document.getElementById("login-error").hidden = false;
+  </script>
+</body>
+</html>

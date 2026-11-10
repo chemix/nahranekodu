@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Moje akce</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script>
+    // Téma nastavíme ještě před vykreslením, ať stránka neproblikne.
+    try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Moje akce</h1>
+      <label class="filter">
+        Stav
+        <select id="filter">
+          <option value="">Vše</option>
+          <option value="planned">Plánovaná</option>
+          <option value="confirmed">Potvrzená</option>
+          <option value="done">Proběhlá</option>
+        </select>
+      </label>
+      <button type="button" id="theme-toggle" class="theme-toggle"></button>
+      <form method="post" action="/logout" class="logout"><button type="submit">Odhlásit</button></form>
+    </header>
+
+    <nav class="tabs">
+      <a href="#" data-tab="upcoming">Nadcházející <span class="count" id="upcoming-count"></span></a>
+      <a href="#archiv" data-tab="past">Archiv <span class="count" id="past-count"></span></a>
+    </nav>
+
+    <p id="msg" class="msg" hidden></p>
+
+    <section id="tab-upcoming">
+    <details id="add-box">
+      <summary>+ Přidat akci</summary>
+      <form id="add-form" class="grid">
+        <label class="span2">Název <input name="title" required /></label>
+        <label>Začátek <input name="starts_at" type="datetime-local" required /></label>
+        <label>Místo <input name="place" /></label>
+        <label>Kapacita <input name="capacity" type="number" min="0" step="1" /></label>
+        <label>Stav
+          <select name="status">
+            <option value="planned">Plánovaná</option>
+            <option value="confirmed">Potvrzená</option>
+            <option value="done">Proběhlá</option>
+          </select>
+        </label>
+        <label class="span2">Poznámka <textarea name="note" rows="2"></textarea></label>
+        <div class="span2 actions"><button type="submit" class="primary">Uložit</button></div>
+      </form>
+    </details>
+
+      <table>
+        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Kap.</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
+        <tbody id="upcoming"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-past" hidden>
+      <table>
+        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Kap.</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
+        <tbody id="past"></tbody>
+      </table>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
