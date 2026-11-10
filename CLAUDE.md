@@ -12,7 +12,7 @@ NODE_ENV=production …                         # no per-request page rebuild, m
 bun run scripts/import-sqlite.ts [file] [--dry-run]   # one-off SQLite → MySQL import
 ```
 
-`DATABASE_URL`, `ADMIN_USER` and `ADMIN_PASSWORD` are required; the server exits with a message without them. Deploy: `Dockerfile` for a Docker application in VPS Centrum (Váš Hosting), see the README. The container stores nothing. A deploy zip must never contain `.env` or `data/`.
+DB connection: in production the platform passes `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_SOCKET` (optional `DB_PASSWORD`, `DB_PORT`); `connect()` in `db.ts` uses the socket if the file exists, else TCP to `DB_HOST`. Without any `DB_*` it falls back to `DATABASE_URL` (local dev). `ADMIN_USER` and `ADMIN_PASSWORD` are required too; the server exits with a message when config is missing. Bun.SQL treats an empty password as unset and then reads `PASSWORD` etc. from env (also from `.env`) – test "no password" with `bun --no-env-file`. Deploy: `Dockerfile` for a Docker application in VPS Centrum (Váš Hosting), see the README. The container stores nothing. A deploy zip must never contain `.env` or `data/`.
 
 There is no build step, no package.json, no linter and no tests. Verify changes by starting the server and hitting the API with curl, and say explicitly when the UI was not checked in a browser.
 
@@ -25,7 +25,7 @@ There is no build step, no package.json, no linter and no tests. Verify changes 
 ## Hard constraints (from the original brief)
 
 - **No npm dependencies.** Use only Bun built-ins and browser APIs.
-- **All DB access lives in `src/db.ts`** and goes through `Bun.SQL` (`new SQL(process.env.DATABASE_URL)`, MySQL/MariaDB) **using tagged template literals only** (nested `sql` fragments are fine, e.g. `EVENT_COLS`). Never build SQL from strings. For dynamic updates, merge the input with the existing row and write every column (see how `PATCH` works below).
+- **All DB access lives in `src/db.ts`** and goes through `Bun.SQL` (created in `connect()` from `DB_*` or `DATABASE_URL`, MySQL/MariaDB) **using tagged template literals only** (nested `sql` fragments are fine, e.g. `EVENT_COLS`). Never build SQL from strings. For dynamic updates, merge the input with the existing row and write every column (see how `PATCH` works below).
 - The schema is created at startup with `CREATE TABLE IF NOT EXISTS` in `migrate()` (InnoDB, utf8mb4, INT AUTO_INCREMENT, DATETIME, no DECIMAL). There is no migration system; a new column is added idempotently via an `information_schema` check + `ALTER` (see `has_time`), because `ADD COLUMN IF NOT EXISTS` is MariaDB-only.
 - MySQL specifics: no `RETURNING`. After INSERT get the id with `SELECT LAST_INSERT_ID()` **inside `sql.begin()`** (same connection; the pool would otherwise give a different one). Wrap `COUNT(*)` and ids in `Number()`. Use `res.affectedRows` for UPDATE/DELETE.
 - Auth: one user from `ADMIN_USER`/`ADMIN_PASSWORD`. Sessions live in the `sessions` table (`id` = SHA-256 of the random cookie token, `expires_at`), cookie `sid` HttpOnly, SameSite=Lax, Secure behind HTTPS (`X-Forwarded-Proto`). Every page and `/api/*` except `/login` and the login page's assets requires a session.

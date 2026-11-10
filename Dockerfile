@@ -8,9 +8,10 @@ COPY src ./src
 COPY public ./public
 
 # Data jsou v MySQL/MariaDB na hlavním serveru, kontejner nic neukládá.
-# Povinné proměnné prostředí (nastav ve VPS Centru, NE v image):
-#   DATABASE_URL=mysql://uzivatel:heslo@host:3306/databaze
-#   ADMIN_USER, ADMIN_PASSWORD
+# Proměnné prostředí (NE v image):
+#   DB_HOST, DB_USER, DB_NAME, DB_SOCKET – předává platforma (připojení k MariaDB
+#     hlavního serveru; socket má přednost, když v kontejneru existuje), DB_PASSWORD volitelně
+#   ADMIN_USER, ADMIN_PASSWORD – nastav ve VPS Centru
 # PORT nastavuje platforma (= containerPort); 3000 je jen výchozí hodnota.
 # Bun.serve() poslouchá na 0.0.0.0, což platforma vyžaduje.
 ENV NODE_ENV=production \

@@ -1,5 +1,6 @@
 import { SQL } from "bun";
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 
 export const STATUSES = ["planned", "confirmed", "done"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -21,17 +22,55 @@ export type EventRow = {
 
 export type EventInput = Omit<EventRow, "id" | "created_at">;
 
-const url = process.env.DATABASE_URL;
-if (!url || !/^(mysql|mariadb):\/\//.test(url)) {
-  console.error(
-    "Chybí DATABASE_URL pro MySQL/MariaDB.\n" +
-      "Nastav ji ve tvaru mysql://uzivatel:heslo@host:3306/databaze " +
-      "(speciální znaky v hesle zakóduj přes encodeURIComponent).",
-  );
-  process.exit(1);
+/**
+ * Připojení k MySQL/MariaDB:
+ * 1. Produkce (Docker ve VPS Centru): platforma předá DB_HOST, DB_USER, DB_NAME, DB_SOCKET
+ *    (volitelně DB_PASSWORD, DB_PORT). Když soubor DB_SOCKET v kontejneru existuje, jde
+ *    se přes unix socket, jinak přes TCP na DB_HOST.
+ * 2. Lokálně: DATABASE_URL=mysql://uzivatel:heslo@host:3306/databaze
+ */
+function connect(): { sql: SQL; describe: string } {
+  const env = process.env;
+  const fail = (msg: string): never => {
+    console.error(
+      `${msg}\n` +
+        "Nastav DB_USER, DB_NAME a DB_SOCKET nebo DB_HOST (volitelně DB_PASSWORD, DB_PORT),\n" +
+        "nebo DATABASE_URL=mysql://uzivatel:heslo@host:3306/databaze.",
+    );
+    process.exit(1);
+  };
+
+  if (env.DB_HOST || env.DB_SOCKET || env.DB_USER || env.DB_NAME) {
+    if (!env.DB_USER) fail("Chybí DB_USER.");
+    if (!env.DB_NAME) fail("Chybí DB_NAME.");
+    const socket = env.DB_SOCKET && existsSync(env.DB_SOCKET) ? env.DB_SOCKET : undefined;
+    if (!socket && !env.DB_HOST)
+      fail(env.DB_SOCKET ? `Socket ${env.DB_SOCKET} neexistuje a DB_HOST není nastavený.` : "Chybí DB_SOCKET i DB_HOST.");
+    // DB_HOST může obsahovat i port („host:3306“).
+    const [hostname, hostPort] = (env.DB_HOST ?? "localhost").split(":");
+    const port = Number(env.DB_PORT ?? hostPort ?? 3306);
+    return {
+      sql: new SQL({
+        adapter: "mysql",
+        ...(socket ? { socket } : { hostname, port }),
+        username: env.DB_USER,
+        password: env.DB_PASSWORD ?? "",
+        database: env.DB_NAME,
+      }),
+      describe: `${env.DB_USER}@${socket ? `socket ${socket}` : `${hostname}:${port}`}/${env.DB_NAME}`,
+    };
+  }
+
+  const url = env.DATABASE_URL;
+  if (!url) fail("Chybí připojení k databázi.");
+  if (!/^(mysql|mariadb):\/\//.test(url!)) fail("DATABASE_URL musí začínat mysql:// nebo mariadb://.");
+  const u = new URL(url!);
+  return { sql: new SQL(url!), describe: `${decodeURIComponent(u.username)}@${u.host}${u.pathname}` };
 }
 
-const sql = new SQL(url);
+const { sql, describe } = connect();
+/** Kam se aplikace připojuje (bez hesla) – pro log při startu. */
+export const dbTarget = describe;
 
 export async function close() {
   await sql.close();

@@ -12,6 +12,7 @@ import {
   isValidSession,
   deleteSession,
   deleteExpiredSessions,
+  dbTarget,
   type EventInput,
   type Status,
 } from "./db";
@@ -307,4 +308,4 @@ const server = Bun.serve({
   },
 });
 
-console.log(`Moje akce běží na ${server.url}`);
+console.log(`Moje akce běží na ${server.url} (DB ${dbTarget})`);

@@ -14,7 +14,8 @@ ADMIN_USER=admin ADMIN_PASSWORD='silne-heslo' \
 bun run src/server.ts
 ```
 
-Pak otevři http://localhost:3000 a přihlas se.
+Pak otevři http://localhost:3000 a přihlas se. Na serveru se místo `DATABASE_URL` použijí
+proměnné `DB_*`, které předává platforma (viz níže).
 
 Pohodlnější je dát proměnné do `.env` v kořeni projektu (Bun ho načte sám, je v `.gitignore`
 i `.dockerignore`):
@@ -31,14 +32,31 @@ s chybovou hláškou.
 
 ### Proměnné prostředí
 
+Připojení k DB jde zadat dvěma způsoby. Když je nastavená kterákoli z proměnných `DB_*`,
+použijí se ony, jinak `DATABASE_URL`.
+
 | Proměnná         | Povinná | Výchozí | Popis                                                        |
 |------------------|---------|---------|--------------------------------------------------------------|
-| `DATABASE_URL`   | ano     | –       | `mysql://uzivatel:heslo@host:3306/databaze` (i `mariadb://`)  |
+| `DB_USER`        | ano¹    | –       | Uživatel databáze                                            |
+| `DB_NAME`        | ano¹    | –       | Název databáze                                               |
+| `DB_SOCKET`      | ano¹ ²  | –       | Cesta k unix socketu MariaDB; použije se, když soubor existuje |
+| `DB_HOST`        | ano¹ ²  | –       | Host pro TCP (i `host:port`), záloha, když socket není       |
+| `DB_PORT`        | ne      | `3306`  | Port pro TCP                                                 |
+| `DB_PASSWORD`    | ne      | –       | Heslo (bez něj se jde přihlásit jen přes socket s `unix_socket` autentizací) |
+| `DATABASE_URL`   | ano³    | –       | `mysql://uzivatel:heslo@host:3306/databaze` (i `mariadb://`), pro lokální vývoj |
 | `ADMIN_USER`     | ano     | –       | Přihlašovací jméno                                           |
 | `ADMIN_PASSWORD` | ano     | –       | Heslo                                                        |
 | `PORT`           | ne      | `3000`  | Port HTTP serveru (ve VPS Centru ho nastavuje platforma)     |
 | `SESSION_DAYS`   | ne      | `30`    | Jak dlouho platí přihlášení                                  |
 | `NODE_ENV`       | ne      | –       | `production` vypne dev režim (minifikace, stránky se nesestavují při každém načtení) |
+
+¹ při připojení přes `DB_*` · ² stačí jedna z nich · ³ když nejsou nastavené `DB_*`
+
+Při startu se do logu vypíše, kam se aplikace připojila (např.
+`DB kalendar@socket /var/run/mysqld/mysqld.sock/kalendar`), heslo ne.
+
+Pozor: prázdné nebo chybějící `DB_PASSWORD` bere Bun jako „heslo nezadané“ a zkusí heslo
+z obecných proměnných prostředí (např. `PASSWORD`, kterou Bun načte i z `.env`).
 
 Speciální znaky v hesle k DB (`@ : / ? #` …) je v URL potřeba zakódovat:
 `bun -e 'console.log(encodeURIComponent("p@ss/word"))'`.
@@ -131,10 +149,10 @@ V kořeni je `Dockerfile` (Bun 1.4 na Alpine, `NODE_ENV=production`, port z `POR
 VPS Centrum ho rozpozná samo (technologie `dockerfile`).
 
 1. Ve VPS Centru založ databázi a uživatele (MariaDB na hlavním serveru).
-2. V nastavení Docker aplikace nastav proměnné prostředí `DATABASE_URL`, `ADMIN_USER`
+2. Připojení k DB předává platforma sama v `DB_HOST`, `DB_USER`, `DB_NAME` a `DB_SOCKET`.
+   Aplikace jde přes socket, a když v kontejneru není, tak přes TCP na `DB_HOST`.
+   Pokud účet DB vyžaduje heslo, přidej `DB_PASSWORD`. Dál nastav `ADMIN_USER`
    a `ADMIN_PASSWORD`. `PORT` neposílej, nastavuje ho platforma.
-   Host v `DATABASE_URL` je adresa, na které je MariaDB hlavního serveru dostupná
-   z kontejneru (`127.0.0.1` uvnitř kontejneru míří na kontejner samotný, ne na server).
 3. Nahraj zip **jen s kódem**:
 
    ```sh
@@ -152,7 +170,7 @@ Lokální test image:
 ```sh
 docker build -t moje-akce .
 docker run --rm -p 3199:3000 \
-  -e DATABASE_URL='mysql://kalendar:heslo@host.docker.internal:3306/kalendar' \
+  -e DB_HOST=host.docker.internal -e DB_USER=kalendar -e DB_PASSWORD=heslo -e DB_NAME=kalendar \
   -e ADMIN_USER=admin -e ADMIN_PASSWORD=silne-heslo \
   moje-akce
 ```
