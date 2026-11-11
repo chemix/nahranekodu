@@ -19,6 +19,7 @@ There is no build step, no package.json, no linter and no tests. Verify changes 
 **The MariaDB database `kalendar` (credentials in `.env`) and `data/events.db` (old SQLite) hold the owner's real data. Never write to, drop or "reset" them.** The owner usually has their own server running on port 3000. When testing:
 
 - Use a throwaway database and a different port. The `kalendar` user may create `test_*` databases: `CREATE DATABASE test_mojeakce`, run with `DATABASE_URL=mysql://kalendar:…@127.0.0.1:3306/test_mojeakce PORT=3199`, drop it afterwards. Test the import with a scratch SQLite file passed as an argument.
+- On this test server there is also a `test` MariaDB user with no password and rights on `test_*`; `test_kalendar` is the shared test DB (see `env.example`), use it via `DB_USER=test DB_NAME=test_kalendar DB_SOCKET=/run/mysqld/mysqld.sock` with `bun --no-env-file`.
 - Stop only the process you started, using its PID (`kill $PID`). Never use `pkill -f server.ts` or similar, because that kills the owner's server too.
 - The `.env` uses `USER`/`PASSWORD`/`DB`; Bun does not override an existing `USER` from the shell, so build `DATABASE_URL` explicitly.
 

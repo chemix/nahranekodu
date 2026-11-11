@@ -26,6 +26,10 @@ ADMIN_USER=admin
 ADMIN_PASSWORD=silne-heslo
 ```
 
+Na testovacím serveru je připravená DB `test_kalendar` a uživatel `test` bez hesla
+(přes socket MariaDB); vzor je v `env.example`: `cp env.example .env`. Prázdné `DB_PASSWORD`
+funguje jen tehdy, když v prostředí ani v `.env` není `PASSWORD` (viz upozornění níže).
+
 Tabulky `events` a `sessions` se vytvoří automaticky při startu (`CREATE TABLE IF NOT EXISTS`,
 InnoDB, utf8mb4). Když některá proměnná chybí nebo se nejde připojit k DB, server skončí
 s chybovou hláškou.

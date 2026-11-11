@@ -24,6 +24,7 @@
         </select>
       </label>
       <button type="button" id="theme-toggle" class="theme-toggle"></button>
+      <button type="button" id="add-open" class="primary">+ Přidat akci</button>
       <form method="post" action="/logout" class="logout"><button type="submit">Odhlásit</button></form>
     </header>
 
@@ -35,25 +36,6 @@
     <p id="msg" class="msg" hidden></p>
 
     <section id="tab-upcoming">
-    <details id="add-box">
-      <summary>+ Přidat akci</summary>
-      <form id="add-form" class="grid">
-        <label class="span2">Název <input name="title" required /></label>
-        <label>Začátek <input name="starts_at" type="datetime-local" required /></label>
-        <label>Místo <input name="place" /></label>
-        <label>Kapacita <input name="capacity" type="number" min="0" step="1" /></label>
-        <label>Stav
-          <select name="status">
-            <option value="planned">Plánovaná</option>
-            <option value="confirmed">Potvrzená</option>
-            <option value="done">Proběhlá</option>
-          </select>
-        </label>
-        <label class="span2">Poznámka <textarea name="note" rows="2"></textarea></label>
-        <div class="span2 actions"><button type="submit" class="primary">Uložit</button></div>
-      </form>
-    </details>
-
       <table>
         <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Kap.</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
         <tbody id="upcoming"></tbody>
@@ -67,6 +49,33 @@
       </table>
     </section>
   </main>
+
+  <dialog id="add-dialog" aria-labelledby="add-title">
+    <form id="add-form" class="grid">
+      <div class="span2 dialog-head">
+        <h2 id="add-title">Nová akce</h2>
+        <button type="button" class="close" data-close aria-label="Zavřít">✕</button>
+      </div>
+      <label class="span2">Název <input name="title" required /></label>
+      <label>Začátek <input name="starts_at" type="datetime-local" required /></label>
+      <label>Místo <input name="place" /></label>
+      <label>Kapacita <input name="capacity" type="number" min="0" step="1" /></label>
+      <label>Stav
+        <select name="status">
+          <option value="planned">Plánovaná</option>
+          <option value="confirmed">Potvrzená</option>
+          <option value="done">Proběhlá</option>
+        </select>
+      </label>
+      <label class="span2">Poznámka <textarea name="note" rows="3"></textarea></label>
+      <p id="add-error" class="span2 msg error" hidden></p>
+      <div class="span2 actions">
+        <button type="button" data-close>Zrušit</button>
+        <button type="submit" class="primary">Uložit</button>
+      </div>
+    </form>
+  </dialog>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>

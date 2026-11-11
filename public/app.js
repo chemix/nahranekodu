@@ -203,16 +203,41 @@ async function remove(ev) {
   }
 }
 
-$("#add-form").addEventListener("submit", async (e) => {
+// ---------- modální okno pro přidání akce ----------
+
+const addDialog = $("#add-dialog");
+const addForm = $("#add-form");
+const addError = $("#add-error");
+
+function openAdd() {
+  if (editingId) { editingId = null; render(); }
+  addForm.reset();
+  addError.hidden = true;
+  addDialog.showModal();
+  addForm.elements.title.focus();
+}
+
+$("#add-open").addEventListener("click", openAdd);
+for (const b of addDialog.querySelectorAll("[data-close]")) b.addEventListener("click", () => addDialog.close());
+// Klik na podklad (mimo obsah okna) okno zavře. Esc zavírá <dialog> sám.
+addDialog.addEventListener("click", (e) => { if (e.target === addDialog) addDialog.close(); });
+
+addForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const form = e.currentTarget;
+  const submitBtn = addForm.querySelector("[type=submit]");
+  submitBtn.disabled = true;
+  addError.hidden = true;
   try {
-    await api("/api/events", { method: "POST", body: JSON.stringify(formToObject(form.elements)) });
-    form.reset();
+    await api("/api/events", { method: "POST", body: JSON.stringify(formToObject(addForm.elements)) });
+    addDialog.close();
     flash("Akce přidána.");
     load();
   } catch (err) {
-    flash(err.message, true);
+    // Chybu ukážeme přímo v okně, aby nezmizela za podkladem.
+    addError.textContent = err.message;
+    addError.hidden = false;
+  } finally {
+    submitBtn.disabled = false;
   }
 });
 
