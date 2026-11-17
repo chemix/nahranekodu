@@ -187,6 +187,48 @@ tr.editing { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .badge.confirmed { color: var(--confirmed); }
 .badge.done { color: var(--done); }
 
+/* ---------- obsazenost, zveřejnění, detail akce ---------- */
+a { color: var(--accent); }
+a.title { color: var(--text); font-weight: 600; text-decoration: none; }
+a.title:hover { color: var(--accent); text-decoration: underline; }
+.occupancy { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.occupancy.full { color: var(--danger); font-weight: 600; }
+.toggle { display: inline-flex; flex-direction: row; align-items: center; }
+.toggle input, label.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+.cap-edit { display: flex; align-items: center; gap: 6px; }
+.cap-edit span { color: var(--muted); white-space: nowrap; }
+.cap-edit input { width: 5.5em; }
+.muted { color: var(--muted); }
+.back { margin: 0 0 12px; }
+
+.detail-title { font-size: 1.3rem; margin: 0 0 12px; }
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 20px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.facts dt { color: var(--muted); font-size: .85rem; padding-top: 1px; }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.detail-head h3 { margin: 0; font-size: 1.05rem; }
+a.button {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+a.button:hover { border-color: var(--muted); }
+
 /* ---------- mobil: řádky jako karty ---------- */
 @media (max-width: 720px) {
   .grid { grid-template-columns: 1fr; }
@@ -211,4 +253,6 @@ tr.editing { background: color-mix(in srgb, var(--accent) 6%, transparent); }
   td:empty { display: none; }
   tr.empty td { display: block; }
   .row-actions { justify-content: flex-start; padding-top: 4px; }
+  .facts { grid-template-columns: 1fr; gap: 2px; }
+  .facts dd { margin-bottom: 8px; }
 }

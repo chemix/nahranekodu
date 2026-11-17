@@ -1,0 +1,40 @@
+# Moje akce – dvě služby z jednoho image, sdílená MySQL/MariaDB na hlavním serveru.
+#
+#   admin  administrace s přihlášením  → http://server:3001
+#   web    veřejný web s registracemi  → http://server:3000
+#
+# Databáze v compose záměrně není: běží na hostiteli (zálohuje se spolu s ostatními
+# databázemi serveru). Kontejnery na ni vidí přes host.docker.internal.
+# Proměnné se berou z .env vedle tohoto souboru (vzor je v .env.example).
+
+x-app: &app
+  build: .
+  image: moje-akce:latest
+  restart: unless-stopped
+  extra_hosts:
+    # Na Linuxu tohle jméno samo neexistuje; host-gateway = IP hostitele z pohledu kontejneru.
+    - "host.docker.internal:host-gateway"
+
+services:
+  admin:
+    <<: *app
+    command: ["bun", "src/admin.ts"]
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
+      ADMIN_USER: ${ADMIN_USER:?Nastav ADMIN_USER v .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Nastav ADMIN_PASSWORD v .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+
+  web:
+    <<: *app
+    command: ["bun", "src/web.ts"]
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
+      SITE_TITLE: ${SITE_TITLE:-Akce}

@@ -40,6 +40,7 @@ for (const r of rows) {
     capacity: r.capacity === null || r.capacity === "" ? null : Number(r.capacity),
     status: (str(r.status) ?? "planned") as Status,
     note: str(r.note),
+    is_public: false, // zveřejnit jde až v administraci
   };
   const problem =
     !e.title ? "chybí název" :

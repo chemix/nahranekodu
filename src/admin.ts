@@ -1,3 +1,8 @@
+/**
+ * Administrace „Moje akce“ (s přihlášením). Spouští se jako samostatná služba:
+ *   bun src/admin.ts   (výchozí port 3001)
+ * Veřejný web s registracemi je src/web.ts, obě služby sdílejí databázi přes src/db.ts.
+ */
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   STATUSES,
@@ -12,6 +17,8 @@ import {
   isValidSession,
   deleteSession,
   deleteExpiredSessions,
+  listRegistrations,
+  deleteRegistration,
   dbTarget,
   type EventInput,
   type Status,
@@ -29,6 +36,8 @@ if (!ADMIN_USER || !ADMIN_PASSWORD) {
 const DEV = process.env.NODE_ENV !== "production";
 const SESSION_DAYS = Number(process.env.SESSION_DAYS ?? 30);
 const COOKIE = "sid";
+/** Základní adresa veřejného webu (src/web.ts) pro odkazy na stránky akcí, např. https://akce.example.cz */
+const PUBLIC_URL = (process.env.PUBLIC_URL ?? "").trim().replace(/\/+$/, "") || null;
 
 try {
   await migrate();
@@ -163,7 +172,22 @@ function validate(body: any, base?: EventInput): EventInput {
     capacity,
     status,
     note: maxLen(str(pick("note")), MAX_LEN.note, "Poznámka"),
+    is_public: bool(pick("is_public"), "Veřejná"),
   };
+}
+
+function bool(v: unknown, label: string): boolean {
+  if (v === undefined || v === null || v === "") return false;
+  if (v === true || v === 1 || v === "1" || v === "true" || v === "on") return true;
+  if (v === false || v === 0 || v === "0" || v === "false") return false;
+  throw new ValidationError(`${label} musí být true nebo false.`);
+}
+
+/** Hodnota buňky CSV. Uvozovky se zdvojí; vzorce (=, +, -, @) se zneškodní apostrofem, ať je Excel nespustí. */
+function csvCell(v: unknown): string {
+  let s = v === null || v === undefined ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[";\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 function parseId(raw: string): number {
@@ -209,7 +233,7 @@ function page(fn: (req: Bun.BunRequest<any>) => Promise<Response>) {
 // ---------- server ----------
 
 const server = Bun.serve({
-  port: Number(process.env.PORT ?? 3000),
+  port: Number(process.env.PORT ?? 3001),
   development: DEV,
   routes: {
     "/": {
@@ -265,6 +289,10 @@ const server = Bun.serve({
       return asset ? new Response(asset) : new Response("Nenalezeno.", { status: 404 });
     }),
 
+    "/api/config": {
+      GET: handle(async () => json({ public_url: PUBLIC_URL })),
+    },
+
     "/api/events": {
       GET: handle(async (req) => {
         const status = new URL(req.url).searchParams.get("status");
@@ -292,6 +320,39 @@ const server = Bun.serve({
       }),
     },
 
+    "/api/events/:id/registrations": {
+      GET: handle(async (req) => {
+        const id = parseId(req.params.id);
+        if (!(await getEvent(id))) return error("Akce nenalezena.", 404);
+        return json(await listRegistrations(id));
+      }),
+    },
+
+    // Export pro Excel: středník jako oddělovač a BOM, aby česká verze otevřela UTF-8 správně.
+    "/api/events/:id/registrations.csv": {
+      GET: handle(async (req) => {
+        const id = parseId(req.params.id);
+        const ev = await getEvent(id);
+        if (!ev) return error("Akce nenalezena.", 404);
+        const rows = [["Jméno", "E-mail", "Registrace"], ...(await listRegistrations(id)).map((r) => [r.name, r.email, r.created_at])];
+        const body = "\uFEFF" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
+        return new Response(body, {
+          headers: {
+            "Content-Type": "text/csv;charset=utf-8",
+            "Content-Disposition": `attachment; filename="registrace-${ev.slug}.csv"`,
+            "Cache-Control": "no-store",
+          },
+        });
+      }),
+    },
+
+    "/api/registrations/:id": {
+      DELETE: handle(async (req) => {
+        const ok = await deleteRegistration(parseId(req.params.id));
+        return ok ? new Response(null, { status: 204 }) : error("Registrace nenalezena.", 404);
+      }),
+    },
+
     "/api/*": handle(async () => error("Nenalezeno.", 404)),
   },
 
@@ -308,4 +369,4 @@ const server = Bun.serve({
   },
 });
 
-console.log(`Moje akce běží na ${server.url} (DB ${dbTarget})`);
+console.log(`Moje akce – administrace běží na ${server.url} (DB ${dbTarget}, veřejný web ${PUBLIC_URL ?? "PUBLIC_URL nenastavená"})`);

@@ -1,5 +1,5 @@
 const STATUS_LABELS = { planned: "Plánovaná", confirmed: "Potvrzená", done: "Proběhlá" };
-const COLS = ["Datum", "Název", "Místo", "Kap.", "Stav", "Poznámka", ""];
+const COLS = ["Datum", "Název", "Místo", "Obsazenost", "Veřejná", "Stav", "Poznámka", ""];
 
 const $ = (sel) => document.querySelector(sel);
 const filterEl = $("#filter");
@@ -7,6 +7,10 @@ const msgEl = $("#msg");
 
 let events = [];
 let editingId = null;
+/** Základní adresa veřejného webu z PUBLIC_URL (null = nenastavená). */
+let publicUrl = null;
+/** Kam vede „Zpět“ z detailu – záložka, ze které se přišlo. */
+let listHash = "#";
 
 // ---------- API ----------
 
@@ -61,6 +65,15 @@ function formatDate(s) {
   return `${wd} ${d}. ${m}. ${y}${time ? ` ${time.slice(0, 5)}` : ""}`;
 }
 
+/** `2026-11-10 14:05:33` → „10. 11. 2026 14:05“. */
+function formatStamp(s) {
+  const [date, time] = s.split(" ");
+  const [y, m, d] = date.split("-").map(Number);
+  return `${d}. ${m}. ${y} ${time.slice(0, 5)}`;
+}
+
+const publicLink = (ev) => (publicUrl ? `${publicUrl}/e/${encodeURIComponent(ev.slug)}` : null);
+
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -86,23 +99,59 @@ function statusSelect(value) {
 
 function formToObject(fields) {
   const o = {};
-  for (const f of fields) if (f.name) o[f.name] = f.value;
+  for (const f of fields) if (f.name) o[f.name] = f.type === "checkbox" ? f.checked : f.value;
   if (o.capacity === "") o.capacity = null;
   return o;
 }
 
-// ---------- vykreslení ----------
+/** „12 / 30“, bez kapacity „12 / ∞“. */
+function occupancy(ev) {
+  const full = ev.capacity !== null && ev.registered >= ev.capacity;
+  return el(
+    "span",
+    { class: `occupancy${full ? " full" : ""}`, title: full ? "Obsazeno" : null },
+    `${ev.registered} / ${ev.capacity ?? "∞"}`,
+  );
+}
+
+/** Přepínač is_public – ukládá se hned po kliknutí. */
+function publicToggle(ev) {
+  const box = el("input", {
+    type: "checkbox",
+    checked: ev.is_public,
+    "aria-label": `Zveřejnit akci „${ev.title}“`,
+    title: ev.is_public ? "Veřejná – zobrazuje se na webu" : "Neveřejná",
+  });
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      const updated = await api(`/api/events/${ev.id}`, { method: "PATCH", body: JSON.stringify({ is_public: box.checked }) });
+      flash(updated.is_public ? "Akce je veřejná." : "Akce už není veřejná.");
+      load();
+      if (detailId() === ev.id) loadDetail(ev.id);
+    } catch (e) {
+      box.checked = !box.checked;
+      flash(e.message, true);
+    } finally {
+      box.disabled = false;
+    }
+  });
+  return el("label", { class: "toggle" }, box);
+}
+
+// ---------- vykreslení přehledu ----------
 
 function viewRow(ev) {
   return el(
     "tr",
     { class: `st-${ev.status}` },
     td(COLS[0], el("span", { class: "date" }, formatDate(ev.starts_at))),
-    td(COLS[1], el("strong", {}, ev.title)),
+    td(COLS[1], el("a", { href: `#akce/${ev.id}`, class: "title" }, ev.title)),
     td(COLS[2], ev.place ?? ""),
-    td(COLS[3], ev.capacity ?? ""),
-    td(COLS[4], el("span", { class: `badge ${ev.status}` }, STATUS_LABELS[ev.status])),
-    td(COLS[5], el("span", { class: "note" }, ev.note ?? "")),
+    td(COLS[3], occupancy(ev)),
+    td(COLS[4], publicToggle(ev)),
+    td(COLS[5], el("span", { class: `badge ${ev.status}` }, STATUS_LABELS[ev.status])),
+    td(COLS[6], el("span", { class: "note" }, ev.note ?? "")),
     td(
       "",
       el("div", { class: "row-actions" },
@@ -118,7 +167,8 @@ function editRow(ev) {
     starts_at: el("input", { name: "starts_at", type: "datetime-local", required: true, value: ev.starts_at.length === 10 ? `${ev.starts_at}T00:00` : ev.starts_at.slice(0, 16) }),
     title: el("input", { name: "title", required: true, value: ev.title }),
     place: el("input", { name: "place", value: ev.place ?? "" }),
-    capacity: el("input", { name: "capacity", type: "number", min: 0, step: 1, value: ev.capacity ?? "" }),
+    capacity: el("input", { name: "capacity", type: "number", min: 0, step: 1, value: ev.capacity ?? "", placeholder: "kapacita", "aria-label": "Kapacita" }),
+    is_public: el("input", { name: "is_public", type: "checkbox", checked: ev.is_public, "aria-label": "Veřejná" }),
     status: statusSelect(ev.status),
     note: el("textarea", { name: "note", rows: 1 }),
   };
@@ -145,9 +195,10 @@ function editRow(ev) {
     td(COLS[0], inputs.starts_at),
     td(COLS[1], inputs.title),
     td(COLS[2], inputs.place),
-    td(COLS[3], inputs.capacity),
-    td(COLS[4], inputs.status),
-    td(COLS[5], inputs.note),
+    td(COLS[3], el("div", { class: "cap-edit" }, el("span", {}, `${ev.registered} /`), inputs.capacity)),
+    td(COLS[4], el("label", { class: "toggle" }, inputs.is_public)),
+    td(COLS[5], inputs.status),
+    td(COLS[6], inputs.note),
     td("",
       el("div", { class: "row-actions" },
         el("button", { type: "button", class: "primary", onclick: save }, "Uložit"),
@@ -184,6 +235,78 @@ function render() {
   if (editingId) document.querySelector("tr.editing input[name=title]")?.focus();
 }
 
+// ---------- detail akce se seznamem registrací ----------
+
+const detailId = () => {
+  const m = /^#akce\/(\d+)$/.exec(location.hash);
+  return m ? Number(m[1]) : null;
+};
+
+async function loadDetail(id) {
+  const box = $("#detail");
+  try {
+    const [ev, regs] = await Promise.all([api(`/api/events/${id}`), api(`/api/events/${id}/registrations`)]);
+    if (detailId() !== id) return; // mezitím se přešlo jinam
+    box.replaceChildren(...detailView(ev, regs));
+  } catch (e) {
+    box.replaceChildren(el("p", { class: "msg error" }, e.message));
+  }
+}
+
+function detailView(ev, regs) {
+  const link = publicLink(ev);
+  const facts = el("dl", { class: "facts" },
+    el("dt", {}, "Začátek"), el("dd", {}, formatDate(ev.starts_at)),
+    el("dt", {}, "Místo"), el("dd", {}, ev.place ?? "–"),
+    el("dt", {}, "Stav"), el("dd", {}, el("span", { class: `badge ${ev.status}` }, STATUS_LABELS[ev.status])),
+    el("dt", {}, "Obsazenost"), el("dd", {}, occupancy(ev)),
+    el("dt", {}, "Veřejná"), el("dd", {}, publicToggle(ev)),
+    el("dt", {}, "Veřejná stránka"),
+    el("dd", {},
+      link ? el("a", { href: link, target: "_blank", rel: "noopener" }, link) : el("span", { class: "muted" }, "Nastav PUBLIC_URL, ať tu je odkaz."),
+      link && !ev.is_public ? el("span", { class: "muted" }, " (akce není veřejná, stránka zatím nefunguje)") : "",
+    ),
+  );
+  if (ev.note) facts.append(el("dt", {}, "Poznámka"), el("dd", { class: "note" }, ev.note));
+
+  const RCOLS = ["Jméno", "E-mail", "Registrace", ""];
+  const rows = regs.length
+    ? regs.map((r) =>
+        el("tr", {},
+          td(RCOLS[0], el("strong", {}, r.name)),
+          td(RCOLS[1], el("a", { href: `mailto:${r.email}` }, r.email)),
+          td(RCOLS[2], el("span", { class: "date" }, formatStamp(r.created_at))),
+          td("", el("div", { class: "row-actions" },
+            el("button", { type: "button", class: "danger", onclick: () => removeRegistration(ev, r) }, "Smazat"))),
+        ))
+    : [el("tr", { class: "empty" }, el("td", { colspan: RCOLS.length }, "Zatím žádné registrace."))];
+
+  return [
+    el("h2", { class: "detail-title" }, ev.title),
+    facts,
+    el("div", { class: "detail-head" },
+      el("h3", {}, "Registrace ", el("span", { class: "count" }, `(${regs.length})`)),
+      regs.length ? el("a", { class: "button", href: `/api/events/${ev.id}/registrations.csv`, download: "" }, "Export CSV") : "",
+    ),
+    el("table", {},
+      el("thead", {}, el("tr", {}, ...RCOLS.map((c) => el("th", {}, c)))),
+      el("tbody", {}, ...rows),
+    ),
+  ];
+}
+
+async function removeRegistration(ev, r) {
+  if (!confirm(`Smazat registraci ${r.name} (${r.email}) z akce „${ev.title}“?`)) return;
+  try {
+    await api(`/api/registrations/${r.id}`, { method: "DELETE" });
+    flash("Registrace smazána.");
+    loadDetail(ev.id);
+    load();
+  } catch (e) {
+    flash(e.message, true);
+  }
+}
+
 // ---------- akce ----------
 
 function startEdit(id) {
@@ -192,7 +315,8 @@ function startEdit(id) {
 }
 
 async function remove(ev) {
-  if (!confirm(`Opravdu smazat akci „${ev.title}“?`)) return;
+  const regs = ev.registered ? ` Smažou se i její registrace (${ev.registered}).` : "";
+  if (!confirm(`Opravdu smazat akci „${ev.title}“?${regs}`)) return;
   try {
     await api(`/api/events/${ev.id}`, { method: "DELETE" });
     if (editingId === ev.id) editingId = null;
@@ -243,20 +367,31 @@ addForm.addEventListener("submit", async (e) => {
 
 filterEl.addEventListener("change", () => { editingId = null; load(); });
 
-// ---------- záložky (Nadcházející / Archiv), stav v URL hashi ----------
+// ---------- záložky (Nadcházející / Archiv / detail akce), stav v URL hashi ----------
 
 function showTab() {
-  const tab = location.hash === "#archiv" ? "past" : "upcoming";
-  for (const t of ["upcoming", "past"]) {
+  const id = detailId();
+  const tab = id ? "detail" : location.hash === "#archiv" ? "past" : "upcoming";
+  if (!id) listHash = location.hash || "#";
+  for (const t of ["upcoming", "past", "detail"]) {
     $(`#tab-${t}`).hidden = t !== tab;
-    $(`.tabs [data-tab=${t}]`).classList.toggle("active", t === tab);
+    $(`.tabs [data-tab=${t}]`)?.classList.toggle("active", t === tab);
+  }
+  $("#detail-back").href = listHash;
+  if (id) {
+    $("#detail").replaceChildren(el("p", { class: "muted" }, "Načítám…"));
+    loadDetail(id);
   }
   if (editingId) { editingId = null; render(); }
 }
 window.addEventListener("hashchange", showTab);
-showTab();
 
 load();
+// Detail potřebuje PUBLIC_URL pro odkaz, proto se první záložka ukáže až po načtení konfigurace.
+api("/api/config")
+  .then((c) => (publicUrl = c.public_url ?? null))
+  .catch(() => {})
+  .finally(showTab);
 
 // ---------- přepínač světlého / tmavého tématu ----------
 

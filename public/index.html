@@ -37,14 +37,19 @@
 
     <section id="tab-upcoming">
       <table>
-        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Kap.</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
+        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Obsazenost</th><th>Veřejná</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
         <tbody id="upcoming"></tbody>
       </table>
     </section>
 
+    <section id="tab-detail" hidden>
+      <p class="back"><a href="#" id="detail-back">← Zpět na přehled</a></p>
+      <div id="detail"></div>
+    </section>
+
     <section id="tab-past" hidden>
       <table>
-        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Kap.</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
+        <thead><tr><th>Datum</th><th>Název</th><th>Místo</th><th>Obsazenost</th><th>Veřejná</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>
         <tbody id="past"></tbody>
       </table>
     </section>
@@ -67,7 +72,8 @@
           <option value="done">Proběhlá</option>
         </select>
       </label>
-      <label class="span2">Poznámka <textarea name="note" rows="3"></textarea></label>
+      <label class="span2">Poznámka (jen pro tebe, na webu se nezobrazí) <textarea name="note" rows="3"></textarea></label>
+      <label class="check span2"><input type="checkbox" name="is_public" /> Zveřejnit na webu a otevřít registraci</label>
       <p id="add-error" class="span2 msg error" hidden></p>
       <div class="span2 actions">
         <button type="button" data-close>Zrušit</button>
