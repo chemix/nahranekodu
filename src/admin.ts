@@ -4,6 +4,7 @@
  * Veřejný web s registracemi je src/web.ts, obě služby sdílejí databázi přes src/db.ts.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { LoginThrottle, clientIp } from "./throttle";
 import {
   STATUSES,
   MAX_LEN,
@@ -103,6 +104,8 @@ const sha = (s: string) => createHash("sha256").update(s).digest();
 const safeEqual = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
 
 const isLoggedIn = (req: Bun.BunRequest<any>) => isValidSession(req.cookies.get(COOKIE), "admin");
+
+const throttle = new LoginThrottle("admin");
 
 /** Za proxy VPS Centra je HTTPS ukončené před kontejnerem – poznáme ho z hlavičky. */
 const isHttps = (req: Request) =>
@@ -253,9 +256,13 @@ const server = Bun.serve({
         const user = String(form?.get("user") ?? "");
         const pass = String(form?.get("password") ?? "");
         // Obě porovnání vždy, ať odpověď neprozradí, jestli sedělo aspoň jméno.
-        const okUser = safeEqual(user, ADMIN_USER);
-        const okPass = safeEqual(pass, ADMIN_PASSWORD);
-        if (!(okUser && okPass)) {
+        const res = throttle.attempt(clientIp(req, server), () => {
+          const okUser = safeEqual(user, ADMIN_USER);
+          const okPass = safeEqual(pass, ADMIN_PASSWORD);
+          return okUser && okPass;
+        });
+        if (!res.ok) {
+          if (res.locked) return redirect(`/login?zamceno=${res.minutes}`);
           await Bun.sleep(1000); // zpomalí hádání hesla
           return redirect("/login?chyba=1");
         }

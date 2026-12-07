@@ -12,6 +12,7 @@
  * Serverové HTML bez JavaScriptu, stejné CSS jako veřejný web.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { LoginThrottle, clientIp } from "./throttle";
 import {
   migrate,
   dbTarget,
@@ -53,6 +54,8 @@ const isHttps = (req: Request) =>
 
 const isLoggedIn = (req: Bun.BunRequest<any>) => isValidSession(req.cookies.get(COOKIE), "revizor");
 
+const throttle = new LoginThrottle("revizor");
+
 // ---------- HTML ----------
 
 function page(title: string, body: Safe, opts: { status?: number; loggedIn?: boolean } = {}) {
@@ -82,12 +85,19 @@ function stamp(s: string) {
   return `${d}. ${m}. v ${time.slice(0, 5)}`;
 }
 
-function loginPage(error = false) {
+/** Hláška na přihlašovací stránce podle parametrů z přesměrování po POST /login. */
+function loginError(q: URLSearchParams): string | null {
+  const min = Number(q.get("zamceno"));
+  if (q.has("zamceno")) return `Příliš mnoho chybných pokusů. Zkus to znovu za ${min > 0 ? min : 1} min.`;
+  return q.has("chyba") ? "Špatné heslo." : null;
+}
+
+function loginPage(error: string | null = null) {
   return page(
     "Přihlášení",
     html`<form method="post" action="/login" class="register">
   <h1>Kontrola vstupu</h1>
-  ${error ? html`<p class="notice err" role="alert">Špatné heslo.</p>` : ""}
+  ${error ? html`<p class="notice err" role="alert">${error}</p>` : ""}
   <label>Heslo <input name="password" type="password" autocomplete="current-password" required autofocus></label>
   <button type="submit">Přihlásit</button>
 </form>`,
@@ -240,13 +250,16 @@ const server = Bun.serve({
   development: process.env.NODE_ENV !== "production",
   routes: {
     "/": {
-      GET: safe(async (req) => ((await isLoggedIn(req)) ? eventsPage() : loginPage(new URL(req.url).searchParams.has("chyba")))),
+      GET: safe(async (req) => ((await isLoggedIn(req)) ? eventsPage() : loginPage(loginError(new URL(req.url).searchParams)))),
     },
 
     "/login": {
       POST: safe(async (req) => {
         const form = await req.formData().catch(() => null);
-        if (!safeEqual(String(form?.get("password") ?? ""), PASSWORD)) {
+        const pass = String(form?.get("password") ?? "");
+        const res = throttle.attempt(clientIp(req, server), () => safeEqual(pass, PASSWORD));
+        if (!res.ok) {
+          if (res.locked) return redirect(`/?zamceno=${res.minutes}`);
           await Bun.sleep(1000); // zpomalí hádání hesla
           return redirect("/?chyba=1");
         }

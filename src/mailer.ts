@@ -16,6 +16,7 @@
  * E-maily do fronty zařazují ostatní služby přes db.ts (registrace na webu, zrušení akce v administraci).
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { LoginThrottle, clientIp } from "./throttle";
 import {
   migrate,
   dbTarget,
@@ -198,6 +199,8 @@ const isHttps = (req: Request) =>
 
 const isLoggedIn = (req: Bun.BunRequest<any>) => isValidSession(req.cookies.get(COOKIE), "fronta");
 
+const throttle = new LoginThrottle("fronta");
+
 // ---------- HTML ----------
 
 const STATUS_LABELS: Record<EmailStatus, string> = {
@@ -244,12 +247,19 @@ const modeNotice = () =>
     ? html`<p class="notice small"><strong>Režim nasucho:</strong> e-maily se neodesílají, jen se označí jako odeslané.</p>`
     : html`<p class="notice small">Odesílá se přes ${modeText}.</p>`;
 
-function loginPage(error = false) {
+/** Hláška na přihlašovací stránce podle parametrů z přesměrování po POST /login. */
+function loginError(q: URLSearchParams): string | null {
+  const min = Number(q.get("zamceno"));
+  if (q.has("zamceno")) return `Příliš mnoho chybných pokusů. Zkus to znovu za ${min > 0 ? min : 1} min.`;
+  return q.has("chyba") ? "Špatné heslo." : null;
+}
+
+function loginPage(error: string | null = null) {
   return page(
     "Přihlášení",
     html`<form method="post" action="/login" class="register">
   <h1>Fronta e-mailů</h1>
-  ${error ? html`<p class="notice err" role="alert">Špatné heslo.</p>` : ""}
+  ${error ? html`<p class="notice err" role="alert">${error}</p>` : ""}
   <label>Heslo <input name="password" type="password" autocomplete="current-password" required autofocus></label>
   <button type="submit">Přihlásit</button>
 </form>`,
@@ -363,7 +373,7 @@ const server = Bun.serve({
     "/": {
       GET: safe(async (req) => {
         const q = new URL(req.url).searchParams;
-        if (!(await isLoggedIn(req))) return loginPage(q.has("chyba"));
+        if (!(await isLoggedIn(req))) return loginPage(loginError(q));
         const stav = q.get("stav");
         return overviewPage(EMAIL_STATUSES.includes(stav as EmailStatus) ? (stav as EmailStatus) : null);
       }),
@@ -372,7 +382,10 @@ const server = Bun.serve({
     "/login": {
       POST: safe(async (req) => {
         const form = await req.formData().catch(() => null);
-        if (!safeEqual(String(form?.get("password") ?? ""), PASSWORD)) {
+        const pass = String(form?.get("password") ?? "");
+        const res = throttle.attempt(clientIp(req, server), () => safeEqual(pass, PASSWORD));
+        if (!res.ok) {
+          if (res.locked) return redirect(`/?zamceno=${res.minutes}`);
           await Bun.sleep(1000); // zpomalí hádání hesla
           return redirect("/?chyba=1");
         }

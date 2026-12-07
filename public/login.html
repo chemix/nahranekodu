@@ -21,7 +21,9 @@
     </form>
   </main>
   <script>
-    if (new URLSearchParams(location.search).has("chyba")) document.getElementById("login-error").hidden = false;
+    const q = new URLSearchParams(location.search), err = document.getElementById("login-error");
+    if (q.has("zamceno")) err.textContent = `Příliš mnoho chybných pokusů. Zkus to znovu za ${Math.max(1, Number(q.get("zamceno")) || 1)} min.`;
+    if (q.has("chyba") || q.has("zamceno")) err.hidden = false;
   </script>
 </body>
 </html>

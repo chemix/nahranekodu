@@ -305,6 +305,44 @@ describe("kontrola vstupu (revizor)", () => {
   });
 });
 
+describe("ochrana přihlášení proti hádání hesla", () => {
+  // Požadavky jdou z loopbacku, takže služby věří X-Forwarded-For (jako za reverzní proxy).
+  const from = (ip: string) => ({ "X-Forwarded-For": `198.51.100.1, ${ip}` });
+
+  test("po 5 chybách je IP zamčená i pro správné heslo, jiná IP projde", async () => {
+    const attacker = new Client("check");
+    // Souběžně – zámek musí platit i pro požadavky, které přijdou najednou.
+    const bad = await Promise.all(
+      Array.from({ length: 7 }, () => attacker.req("/login", { method: "POST", form: { password: "x" }, headers: from("203.0.113.7") })),
+    );
+    const locs = bad.map((r) => r.headers.get("location"));
+    expect(locs.filter((l) => l === "/?chyba=1")).toHaveLength(5);
+    expect(locs.filter((l) => l?.startsWith("/?zamceno="))).toHaveLength(2);
+
+    const right = await attacker.req("/login", { method: "POST", form: { password: PW.revizor }, headers: from("203.0.113.7") });
+    expect(right.headers.get("location")).toBe("/?zamceno=1");
+    expect(attacker.cookies.has("rsid")).toBe(false);
+    const { res, html } = await attacker.text("/?zamceno=1");
+    expect(res.status).toBe(401);
+    expect(html).toContain("Příliš mnoho chybných pokusů");
+
+    const other = new Client("check");
+    const ok = await other.req("/login", { method: "POST", form: { password: PW.revizor }, headers: from("203.0.113.8") });
+    expect(ok.headers.get("location")).toBe("/");
+    expect(other.cookies.has("rsid")).toBe(true);
+  });
+
+  test("administrace a fronta mají vlastní zámek", async () => {
+    for (let i = 0; i < 5; i++) await admin.req("/login", { method: "POST", form: { user: "admin", password: "x" }, headers: from("203.0.113.9") });
+    const locked = await admin.req("/login", { method: "POST", form: { user: "admin", password: PW.admin }, headers: from("203.0.113.9") });
+    expect(locked.headers.get("location")).toBe("/login?zamceno=1");
+    // Zámek administrace neplatí pro frontu.
+    const f = new Client("mail");
+    const ok = await f.req("/login", { method: "POST", form: { password: PW.fronta }, headers: from("203.0.113.9") });
+    expect(ok.headers.get("location")).toBe("/");
+  });
+});
+
 describe("fronta e-mailů – UI", () => {
   test("přihlášení, přehled, detail a náhled se sandboxem", async () => {
     expect((await fronta.req("/email/1")).status).toBe(303);

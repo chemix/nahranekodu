@@ -88,7 +88,16 @@ DB stačí práva `@localhost`. TCP na `localhost` uvnitř kontejneru nefunguje 
 ne na hostitele) – když socket v kontejneru chybí, služba při startu vypíše
 `Socket … neexistuje a DB_HOST není nastavený`. Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
 (sub)doménu (např. `check.nahranekodu.cz` → 3002). Proxy má posílat `X-Forwarded-Proto: https`,
-aby cookie dostaly příznak `Secure`.
+aby cookie dostaly příznak `Secure`, a `X-Forwarded-For` (nginx: `$proxy_add_x_forwarded_for`),
+aby ochrana přihlášení viděla skutečnou IP návštěvníka.
+
+**Ochrana přihlášení** (admin, check, mail; `src/throttle.ts`): každá chyba zdrží odpověď o 1 s,
+po 5 chybách z jedné IP je IP zamčená na 1 min, při dalších chybách 2, 4, 8 … nejvýš 60 min
+(během zámku neprojde ani správné heslo, stránka ukáže „Příliš mnoho chybných pokusů“).
+Víc než 30 chyb za 10 min z libovolných IP zamkne přihlášení všem kromě IP, odkud se už někdo
+úspěšně přihlásil. Stav je jen v paměti služby – restart ho vynuluje (nouzové odemčení).
+Hlavičkám `X-Forwarded-For`/`X-Real-IP` služba věří jen u požadavků z loopbacku či privátní sítě
+(proxy, docker), proto porty služeb nemají být z internetu dostupné napřímo.
 
 ## Proměnné prostředí
 
@@ -320,6 +329,7 @@ src/mail-templates.ts     texty e-mailů (potvrzení, zrušení, připomínka)
 src/smtp.ts               minimální SMTP klient (TLS/STARTTLS, MIME)
 src/time.ts               místní čas (Europe/Prague) a převody z/do UTC
 src/html.ts               sdílené serverové HTML (escapování, stránka) pro web, revizora a frontu
+src/throttle.ts           ochrana přihlášení proti hádání hesla (zámek podle IP i celkový)
 public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
 tests/integration.test.ts integrační test všech služeb (bun test)
