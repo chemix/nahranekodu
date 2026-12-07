@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Publikace na GitHub: pushne na remote `github` vše, co tam patří:
+#   main       kód aplikace
+#   gh-pages   generátor proměnných prostředí (GitHub Pages)
+#   tagy v*    verze (např. v1.0)
+#
+#   bin/github              zkontroluje, ukáže, co se pošle, a po potvrzení pushne
+#   bin/github --yes        bez ptaní
+#   bin/github --dry-run    jen kontroly a `git push --dry-run`, nic se neodešle
+#
+# Nasazení na produkci to není – to dělá bin/deploy (push na origin).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+REMOTE=github
+BRANCHES=(main gh-pages)
+TAGS_GLOB='v*'
+YES=0
+DRY=0
+
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes) YES=1 ;;
+    -n|--dry-run) DRY=1 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Neznámý přepínač: $arg (viz --help)" >&2; exit 2 ;;
+  esac
+done
+
+bold=$'\e[1m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
+[[ -t 1 ]] || { bold=; red=; green=; yellow=; reset=; }
+step() { printf '\n%s▶ %s%s\n' "$bold" "$*" "$reset"; }
+ok()   { printf '  %s✓%s %s\n' "$green" "$reset" "$*"; }
+warn() { printf '  %s!%s %s\n' "$yellow" "$reset" "$*"; }
+die()  { printf '\n%s✗ %s%s\n' "$red" "$*" "$reset" >&2; exit 1; }
+
+git remote get-url "$REMOTE" >/dev/null 2>&1 \
+  || die "Chybí remote $REMOTE. Přidej ho: git remote add $REMOTE git@github.com:UZIVATEL/REPO.git"
+
+# Fetch i push po SSH jedním spojením.
+if [[ -z "${GIT_SSH_COMMAND:-}" && -d "$HOME/.ssh" ]]; then
+  export GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=$HOME/.ssh/cm-github-%r@%h-%p"
+fi
+
+# ---------------------------------------------------------------- stav vzdáleného repa
+step "Stav $REMOTE ($(git remote get-url "$REMOTE"))"
+remote_refs=$(git ls-remote --heads --tags "$REMOTE") || die "Nepodařilo se spojit s $REMOTE."
+git fetch --quiet "$REMOTE" || die "Nepodařilo se stáhnout $REMOTE."
+ok "staženo"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  warn "pracovní strom není čistý – posílají se jen commity, necommitnuté změny ne"
+fi
+
+# ---------------------------------------------------------------- větve
+step "Větve"
+refspecs=()
+for b in "${BRANCHES[@]}"; do
+  git rev-parse --verify -q "refs/heads/$b" >/dev/null || die "Lokálně chybí větev $b."
+
+  # Tajné soubory a data nesmí do veřejného repa – ani v historii, odesílá se celá.
+  if git rev-parse --verify -q "refs/remotes/$REMOTE/$b" >/dev/null; then range="$REMOTE/$b..$b"; else range="$b"; fi
+  files=$( { git ls-tree -r --name-only "$b"; git log --format= --name-only "$range"; } | sort -u)
+  secrets=$(grep -E '(^|/)\.env($|\.)' <<<"$files" | grep -v '\.example$' || true)
+  [[ -z "$secrets" ]] || die "Větev $b obsahuje soubory s hesly: $secrets"
+  data=$(grep -E '^data/|\.(db|sqlite|zip)$' <<<"$files" || true)
+  [[ -z "$data" ]] || die "Větev $b obsahuje data nebo archivy: $data"
+
+  if git rev-parse --verify -q "refs/remotes/$REMOTE/$b" >/dev/null; then
+    git merge-base --is-ancestor "$REMOTE/$b" "$b" \
+      || die "$REMOTE/$b obsahuje commity, které lokálně nemáš. Nejdřív je stáhni (git pull --rebase $REMOTE $b)."
+    ahead=$(git rev-list --count "$REMOTE/$b..$b")
+    if (( ahead == 0 )); then
+      ok "$b: aktuální"
+      continue
+    fi
+    ok "$b: $ahead nový(ch) commit(ů)"
+    git log --oneline "$REMOTE/$b..$b" | sed 's/^/      /'
+  else
+    ok "$b: nová větev ($(git rev-list --count "$b") commit(ů))"
+  fi
+  refspecs+=("refs/heads/$b:refs/heads/$b")
+done
+
+# ---------------------------------------------------------------- tagy
+step "Tagy ($TAGS_GLOB)"
+mapfile -t tags < <(git tag --list "$TAGS_GLOB")
+for t in "${tags[@]}"; do
+  # Jen tagy na commitech větví, které se publikují (nic jiného se na GitHub nedostane).
+  commit=$(git rev-parse "$t^{commit}")
+  published=0
+  for b in "${BRANCHES[@]}"; do
+    if git merge-base --is-ancestor "$commit" "$b"; then published=1; fi
+  done
+  if (( ! published )); then warn "$t: neleží na ${BRANCHES[*]}, přeskakuji"; continue; fi
+
+  remote_sha=$(awk -v r="refs/tags/$t" '$2 == r { print $1 }' <<<"$remote_refs")
+  if [[ -z "$remote_sha" ]]; then
+    ok "$t: nový"
+    refspecs+=("refs/tags/$t:refs/tags/$t")
+  elif [[ "$remote_sha" == "$(git rev-parse "$t")" ]]; then
+    ok "$t: už je na $REMOTE"
+  else
+    die "Tag $t je na $REMOTE jinde než lokálně. Tagy se nepřepisují – vyřeš ručně."
+  fi
+done
+(( ${#tags[@]} )) || ok "žádné"
+
+# ---------------------------------------------------------------- push
+step "Push na $REMOTE"
+if (( ${#refspecs[@]} == 0 )); then
+  ok "není co poslat"
+  exit 0
+fi
+printf '  %s\n' "${refspecs[@]%%:*}"
+if (( DRY )); then
+  git push --dry-run --atomic "$REMOTE" "${refspecs[@]}"
+  ok "--dry-run: nic se neodeslalo"
+  exit 0
+fi
+if (( ! YES )); then
+  read -r -p "  Pushnout na $REMOTE? [y/N] " answer
+  [[ "$answer" =~ ^[yYaA]$ ]] || die "Zrušeno."
+fi
+git push --atomic "$REMOTE" "${refspecs[@]}"
+ok "hotovo"
+if [[ " ${refspecs[*]} " == *"refs/heads/gh-pages:"* ]]; then
+  echo "  GitHub Pages: v nastavení repa (Settings → Pages) zvol větev gh-pages, složku /."
+fi

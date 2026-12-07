@@ -311,6 +311,7 @@ public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
 tests/integration.test.ts integrační test všech služeb (bun test)
 bin/deploy                kontroly, testy a push na origin
+bin/github                publikace na GitHub (main, gh-pages, tagy v*)
 ```
 
 ## Testy a nasazení
@@ -337,6 +338,19 @@ v pražském čase a SMTP klienta proti falešnému serveru. Databázi na konci 
 
 Fetch i push jdou jedním SSH spojením, heslo k `origin` se zadává jen jednou.
 `git push` bez parametrů míří na GitHub (`remote.pushDefault = github`), nasazení je jen `bin/deploy`.
+
+### GitHub
+
+```sh
+bin/github             # ukáže, co se pošle, a po potvrzení pushne na remote github
+bin/github --dry-run   # jen kontroly a git push --dry-run
+```
+
+Na GitHub jde `main` (kód), `gh-pages` (generátor proměnných prostředí pro GitHub Pages,
+samostatná větev bez historie kódu) a tagy `v*` ležící na těchto větvích. Skript odmítne
+push, když je na GitHubu něco, co lokálně chybí, když by se měnil už publikovaný tag, nebo
+když odesílané commity obsahují `.env*` (kromě `*.example`), `data/`, `*.db` či `*.zip` –
+kontroluje i historii, ne jen poslední stav. Push je atomický: buď projde všechno, nebo nic.
 
 ## Zálohy
 
