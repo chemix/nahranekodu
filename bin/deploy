@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Nasazení: kontroly + integrační testy, pak push větve main na origin (git u Váš Hostingu).
+#
+#   bin/deploy              vše zkontroluje, ukáže commity a po potvrzení pushne
+#   bin/deploy --yes        bez ptaní
+#   bin/deploy --dry-run    jen kontroly a testy, nic nepushne (neuklizený strom jen varuje)
+#   bin/deploy --no-docker  přeskočí kontrolní build Docker image
+#   bin/deploy --no-fetch   nestahuje origin (offline; porovná s naposledy staženým stavem)
+#
+# Testy potřebují DB uživatele, který smí zakládat databáze s prefixem TEST_DB_PREFIX
+# (výchozí nahranekodu_ci_*). Bere se z proměnných TEST_DB_USER, TEST_DB_PASSWORD,
+# TEST_DB_SOCKET / TEST_DB_HOST, jinak z .env.staging (DB_USER, DB_PASSWORD, DB_SOCKET).
+# Testovací databáze se na konci sama smaže, ostrých dat se test nedotkne.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+REMOTE=origin
+BRANCH=main
+YES=0
+DRY=0
+DOCKER=1
+FETCH=1
+
+for arg in "$@"; do
+  case "$arg" in
+    -y|--yes) YES=1 ;;
+    -n|--dry-run) DRY=1 ;;
+    --no-docker) DOCKER=0 ;;
+    --no-fetch) FETCH=0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Neznámý přepínač: $arg (viz --help)" >&2; exit 2 ;;
+  esac
+done
+
+bold=$'\e[1m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
+[[ -t 1 ]] || { bold=; red=; green=; yellow=; reset=; }
+step() { printf '\n%s▶ %s%s\n' "$bold" "$*" "$reset"; }
+ok()   { printf '  %s✓%s %s\n' "$green" "$reset" "$*"; }
+warn() { printf '  %s!%s %s\n' "$yellow" "$reset" "$*"; }
+die()  { printf '\n%s✗ %s%s\n' "$red" "$*" "$reset" >&2; exit 1; }
+
+command -v bun >/dev/null || die "Chybí bun."
+command -v git >/dev/null || die "Chybí git."
+
+# Fetch i push po SSH jedním spojením – heslo se zadává jen jednou.
+if [[ -z "${GIT_SSH_COMMAND:-}" && -d "$HOME/.ssh" ]]; then
+  export GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=$HOME/.ssh/cm-deploy-%r@%h-%p"
+fi
+
+# ---------------------------------------------------------------- git
+step "Git"
+current=$(git symbolic-ref --short -q HEAD || echo "(odpojená HEAD)")
+[[ "$current" == "$BRANCH" ]] || die "Jsi na větvi $current, nasazuje se jen $BRANCH."
+ok "větev $BRANCH"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  if (( DRY )); then
+    warn "pracovní strom není čistý – testuje se i necommitnutý stav (jen --dry-run)"
+  else
+    git status --short
+    die "Necommitnuté změny. Commitni je, nebo je schovej (git stash -u)."
+  fi
+else
+  ok "pracovní strom je čistý"
+fi
+
+if (( FETCH )); then
+  git fetch --quiet "$REMOTE" "$BRANCH" || die "Nepodařilo se stáhnout $REMOTE/$BRANCH."
+else
+  warn "--no-fetch: porovnávám s naposledy staženým $REMOTE/$BRANCH"
+fi
+if ! git merge-base --is-ancestor "$REMOTE/$BRANCH" HEAD; then
+  die "$REMOTE/$BRANCH obsahuje commity, které lokálně nemáš. Nejdřív: git pull --rebase $REMOTE $BRANCH"
+fi
+ahead=$(git rev-list --count "$REMOTE/$BRANCH..HEAD")
+if (( ahead == 0 )); then
+  ok "na $REMOTE/$BRANCH není co poslat"
+  (( DRY )) || exit 0
+else
+  ok "k odeslání: $ahead commit(ů)"
+fi
+
+# ---------------------------------------------------------------- tajné soubory
+step "Soubory v repozitáři"
+secrets=$(git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.example$' || true)
+[[ -z "$secrets" ]] || die "V gitu jsou soubory s hesly: $secrets"
+data=$(git ls-files | grep -E '^data/|\.(db|sqlite|zip)$' || true)
+[[ -z "$data" ]] || die "V gitu jsou data nebo archivy: $data"
+ok "žádné .env ani data/"
+grep -qE '^\.env(\.\*)?$' .dockerignore && grep -qE '^data/$' .dockerignore \
+  || die ".dockerignore musí vylučovat .env a data/."
+ok ".dockerignore vylučuje .env a data/"
+
+# ---------------------------------------------------------------- sestavení
+step "Sestavení služeb"
+for entry in src/admin.ts src/web.ts src/revizor.ts src/mailer.ts; do
+  out=$(bun build --target=bun "$entry" 2>&1 >/dev/null) || die "Nejde sestavit $entry:
+$out"
+  ok "$entry"
+done
+
+# ---------------------------------------------------------------- testy
+step "Integrační testy"
+envval() { [[ -f .env.staging ]] && grep -E "^$1=" .env.staging | tail -n1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' || true; }
+export TEST_DB_USER="${TEST_DB_USER:-$(envval DB_USER)}"
+export TEST_DB_PASSWORD="${TEST_DB_PASSWORD:-$(envval DB_PASSWORD)}"
+if [[ -z "${TEST_DB_HOST:-}" ]]; then
+  export TEST_DB_SOCKET="${TEST_DB_SOCKET:-$(envval DB_SOCKET)}"
+  export TEST_DB_SOCKET="${TEST_DB_SOCKET:-/run/mysqld/mysqld.sock}"
+fi
+[[ -n "$TEST_DB_USER" && -n "$TEST_DB_PASSWORD" ]] \
+  || die "Chybí přístup k testovací DB: nastav TEST_DB_USER a TEST_DB_PASSWORD, nebo je dej do .env.staging."
+# --no-env-file: do testu ani služeb se nesmí dostat ostrý .env.
+bun --no-env-file test tests/ || die "Testy neprošly, nic se nepushuje."
+
+# ---------------------------------------------------------------- docker
+if (( DOCKER )); then
+  step "Docker image"
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    tag="moje-akce:deploy-check"
+    docker build --quiet --tag "$tag" . >/dev/null || die "docker build selhal."
+    files=$(docker run --rm --entrypoint sh "$tag" -c 'ls -a /app; ls /app/src' | tr '\n' ' ')
+    [[ "$files" != *".env"* && "$files" != *" data "* && "$files" != *"tests"* ]] \
+      || die "Do image se dostalo něco navíc: $files"
+    docker run --rm "$tag" bun build --target=bun src/mailer.ts >/dev/null || die "V image nejde sestavit src/mailer.ts."
+    docker image rm "$tag" >/dev/null
+    ok "image se sestaví a obsahuje jen kód"
+  else
+    warn "docker není k dispozici, kontrola image přeskočena"
+  fi
+fi
+
+# ---------------------------------------------------------------- push
+step "Push na $REMOTE/$BRANCH"
+if (( ahead > 0 )); then git log --oneline "$REMOTE/$BRANCH..HEAD" | sed 's/^/  /'; fi
+if (( DRY )); then
+  ok "--dry-run: vše prošlo, nic se nepushuje"
+  exit 0
+fi
+if (( ! YES )); then
+  read -r -p "  Pushnout na $REMOTE ($(git remote get-url "$REMOTE"))? [y/N] " answer
+  [[ "$answer" =~ ^[yYaA]$ ]] || die "Zrušeno."
+fi
+git push "$REMOTE" "$BRANCH"
+ok "hotovo"

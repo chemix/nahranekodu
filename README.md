@@ -307,6 +307,8 @@ src/html.ts               sdílené serverové HTML (escapování, stránka) pro
 public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
 scripts/import-sqlite.ts  jednorázový import ze staré SQLite DB
+tests/integration.test.ts integrační test všech služeb (bun test)
+bin/deploy                kontroly, testy a push na origin
 ```
 
 ## Import ze SQLite
@@ -318,6 +320,31 @@ pro čtení, existující akce přeskočí, slug dopočítá, akce budou neveře
 bun run scripts/import-sqlite.ts --dry-run
 bun run scripts/import-sqlite.ts [cesta/k/events.db]
 ```
+
+## Testy a nasazení
+
+```sh
+TEST_DB_USER=nahranekodu TEST_DB_PASSWORD=… TEST_DB_SOCKET=/run/mysqld/mysqld.sock bun --no-env-file test tests/
+bin/deploy             # kontroly + testy + docker build, po potvrzení push main na origin
+bin/deploy --dry-run   # totéž bez pushe (necommitnuté změny jen varují)
+```
+
+Integrační test (`tests/integration.test.ts`) založí dočasnou databázi `nahranekodu_ci_*`,
+spustí všechny čtyři služby najednou (ověří i souběžnou migraci) a projde je přes HTTP:
+přihlášení a validaci v administraci, registraci na webu (kapacita, duplicita, honeypot,
+akce, která už začala), frontu e-mailů nasucho, revizora, zrušení akce, připomínky, časy
+v pražském čase a SMTP klienta proti falešnému serveru. Databázi na konci smaže.
+
+`bin/deploy` postupně kontroluje:
+1. git – větev `main`, čistý pracovní strom, `origin/main` není napřed (jinak `git pull --rebase`);
+2. že v gitu nejsou `.env*` (kromě `*.example`), `data/`, `*.db` ani `*.zip`;
+3. že jde sestavit každá služba (`bun build`);
+4. integrační testy – DB přístup bere z `TEST_DB_*`, jinak z `.env.staging`;
+5. Docker image – sestaví se a není v něm `.env`, `data/` ani `tests/` (`--no-docker` přeskočí);
+6. ukáže commity a po potvrzení (`--yes` bez ptaní) pushne `main` na `origin`.
+
+Fetch i push jdou jedním SSH spojením, heslo k `origin` se zadává jen jednou.
+`git push` bez parametrů míří na GitHub (`remote.pushDefault = github`), nasazení je jen `bin/deploy`.
 
 ## Zálohy
 

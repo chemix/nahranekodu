@@ -1,6 +1,8 @@
 # Do image patří jen src/ a public/. Nikdy data/ (stará SQLite DB) ani .env (hesla).
 data/
 scripts/
+tests/
+bin/
 node_modules/
 *.zip
 .DS_Store
