@@ -3,6 +3,10 @@
 Přehled akcí, které pořádám, a veřejný web, kde se na ně lidé registrují.
 Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
 
+- Kód: <https://github.com/chemix/nahranekodu>
+- **Generátor proměnných prostředí:** <https://chemix.github.io/nahranekodu/>,
+  viz [Generátor `.env`](#generátor-env)
+
 ## Architektura: 4 služby, 1 databáze
 
 ```
@@ -45,7 +49,8 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
 
 ## Spuštění přes docker compose
 
-1. Zkopíruj vzor proměnných a vyplň je:
+1. Zkopíruj vzor proměnných a vyplň je (nebo je vygeneruj i s hesly
+   [generátorem](https://chemix.github.io/nahranekodu/)):
 
    ```sh
    cp .env.example .env
@@ -112,6 +117,14 @@ aby cookie dostaly příznak `Secure`.
 | `MAIL_RETENTION_DAYS` | mail  | ne      | `180`                      | Po kolika dnech se vyřízené e-maily z fronty mažou |
 
 ¹ buď `DATABASE_URL`, nebo `DB_*`; když je nastavená kterákoli `DB_*`, použijí se ony.
+
+### Generátor `.env`
+
+Na <https://chemix.github.io/nahranekodu/> je statická stránka, která proměnné poskládá
+a vygeneruje všechna hesla – výstup jde rovnou do `.env` (lokálně, `docker compose`) nebo
+do okna „Env proměnné“ Docker aplikace ve VPS Centru. Běží jen v prohlížeči
+(`crypto.getRandomValues`, žádné externí zdroje, CSP zakazuje síťové požadavky), nic se
+nikam neodesílá. Zdroj je ve větvi `gh-pages` (bez historie kódu), publikuje ji `bin/github`.
 
 Pozor: prázdné nebo chybějící `DB_PASSWORD` bere Bun jako „heslo nezadané“ a zkusí heslo
 z obecných proměnných prostředí (např. `PASSWORD`, kterou Bun načte i z `.env`).
