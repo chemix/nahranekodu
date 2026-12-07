@@ -169,6 +169,8 @@ tbody tr:last-child td { border-bottom: 0; }
 td input, td select, td textarea { width: 100%; min-width: 0; }
 
 .date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .05em; white-space: nowrap; }
+.arrived { color: var(--confirmed); font-weight: 600; }
 .note { color: var(--muted); white-space: pre-wrap; }
 tr.empty td { color: var(--muted); text-align: center; padding: 16px; }
 tr.editing { background: color-mix(in srgb, var(--accent) 6%, transparent); }

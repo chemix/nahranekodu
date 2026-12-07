@@ -2,6 +2,7 @@
 #
 #   admin  administrace s přihlášením  → http://server:3001
 #   web    veřejný web s registracemi  → http://server:3000
+#   check  kontrola vstupu (revizor)   → http://server:3002  (vlastní subdoména, např. check.nahranekodu.cz)
 #
 # Databáze v compose záměrně není: běží na hostiteli (zálohuje se spolu s ostatními
 # databázemi serveru). Kontejnery na ni vidí přes host.docker.internal.
@@ -38,3 +39,13 @@ services:
       PORT: 3000
       DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       SITE_TITLE: ${SITE_TITLE:-Akce}
+
+  check:
+    <<: *app
+    command: ["bun", "src/revizor.ts"]
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: 3002
+      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
+      REVIZOR_PASSWORD: ${REVIZOR_PASSWORD:?Nastav REVIZOR_PASSWORD v .env}

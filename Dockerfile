@@ -1,4 +1,4 @@
-# Moje akce – jeden image pro obě služby (administrace i veřejný web).
+# Moje akce – jeden image pro všechny služby (administrace, veřejný web, kontrola vstupu).
 # Žádné npm závislosti ani build krok: Bun sestaví HTML/CSS/JS sám při startu.
 FROM oven/bun:1.4-alpine
 
@@ -12,15 +12,17 @@ COPY public ./public
 #   DATABASE_URL – mysql://uzivatel:heslo@host:3306/databaze (docker compose)
 #   nebo DB_HOST, DB_USER, DB_NAME, DB_SOCKET (+ DB_PASSWORD) – předává VPS Centrum
 #   ADMIN_USER, ADMIN_PASSWORD, PUBLIC_URL – jen pro administraci
-# PORT: výchozí 3001 (admin) a 3000 (web), compose i VPS Centrum ho nastavují samy.
+#   REVIZOR_PASSWORD – jen pro kontrolu vstupu
+# PORT: výchozí 3001 (admin), 3000 (web) a 3002 (check), compose i VPS Centrum ho nastavují samy.
 # Bun.serve() poslouchá na 0.0.0.0, což platforma vyžaduje.
 ENV NODE_ENV=production
 
-EXPOSE 3000 3001
+EXPOSE 3000 3001 3002
 
 # Běží jako root: VPS Centrum připojí složku aplikace jako /app a ta patří na serveru
 # jinému uživateli, neprivilegovaný `bun` by ji nemusel smět číst.
 
 # Výchozí je administrace (dosavadní chování). Veřejný web: `bun src/web.ts`,
+# kontrola vstupu: `bun src/revizor.ts`,
 # v compose.yaml to řeší `command` u každé služby.
 CMD ["bun", "src/admin.ts"]

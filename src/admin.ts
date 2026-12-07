@@ -46,7 +46,7 @@ try {
   process.exit(1);
 }
 
-// Prošlé sessions uklízíme při startu a pak každou hodinu.
+// Prošlé sessions (i revizorovy) uklízíme při startu a pak každou hodinu.
 async function cleanupSessions() {
   try {
     await deleteExpiredSessions();
@@ -102,7 +102,7 @@ const sha = (s: string) => createHash("sha256").update(s).digest();
 /** Porovnání v konstantním čase (přes hash, aby nevadila různá délka). */
 const safeEqual = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
 
-const isLoggedIn = (req: Bun.BunRequest<any>) => isValidSession(req.cookies.get(COOKIE));
+const isLoggedIn = (req: Bun.BunRequest<any>) => isValidSession(req.cookies.get(COOKIE), "admin");
 
 /** Za proxy VPS Centra je HTTPS ukončené před kontejnerem – poznáme ho z hlavičky. */
 const isHttps = (req: Request) =>
@@ -334,7 +334,10 @@ const server = Bun.serve({
         const id = parseId(req.params.id);
         const ev = await getEvent(id);
         if (!ev) return error("Akce nenalezena.", 404);
-        const rows = [["Jméno", "E-mail", "Registrace"], ...(await listRegistrations(id)).map((r) => [r.name, r.email, r.created_at])];
+        const rows = [
+          ["Jméno", "E-mail", "Kód", "Registrace", "Dorazil"],
+          ...(await listRegistrations(id)).map((r) => [r.name, r.email, r.code, r.created_at, r.checked_in_at ?? ""]),
+        ];
         const body = "\uFEFF" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
         return new Response(body, {
           headers: {
@@ -360,7 +363,7 @@ const server = Bun.serve({
   fetch: async (req) => {
     try {
       const token = new Bun.CookieMap(req.headers.get("cookie") ?? "").get(COOKIE);
-      if (!(await isValidSession(token))) return redirect("/login");
+      if (!(await isValidSession(token, "admin"))) return redirect("/login");
     } catch (e) {
       console.error(e);
       return new Response("Interní chyba serveru.", { status: 500 });

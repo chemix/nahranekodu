@@ -8,6 +8,7 @@
  * JavaScript, jeden request na stránku. Formulář funguje klasickým POST → přesměrování.
  */
 import { migrate, listPublicEvents, getPublicEvent, register, dbTarget, MAX_LEN, type EventRow } from "./db";
+import { Safe, html, renderPage, formatDate, redirect } from "./html";
 
 try {
   await migrate();
@@ -16,70 +17,13 @@ try {
   process.exit(1);
 }
 
-const CSS = await Bun.file(new URL("../public/web.css", import.meta.url)).text();
 const SITE = process.env.SITE_TITLE?.trim() || "Akce";
 
-// ---------- HTML ----------
-
-/** Už escapované HTML. Hodnoty vložené do `html` se escapují, pokud to nejsou Safe/pole Safe. */
-class Safe {
-  constructor(readonly value: string) {}
-}
-const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
-
-function part(v: unknown): string {
-  if (v instanceof Safe) return v.value;
-  if (Array.isArray(v)) return v.map(part).join("");
-  if (v === null || v === undefined || v === false) return "";
-  return esc(String(v));
-}
-
-function html(strings: TemplateStringsArray, ...values: unknown[]): Safe {
-  let out = strings[0];
-  values.forEach((v, i) => (out += part(v) + strings[i + 1]));
-  return new Safe(out);
-}
-
-const HEADERS = {
-  "Content-Type": "text/html;charset=utf-8",
-  "Cache-Control": "no-cache",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "same-origin",
-  // Stránka nepotřebuje žádný skript ani cizí zdroj.
-  "Content-Security-Policy":
-    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-};
-
 function page(title: string, body: Safe, status = 200) {
-  const doc = html`<!doctype html>
-<html lang="cs">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>${title}</title>
-<style>${new Safe(CSS)}</style>
-</head>
-<body>
-<header class="site"><a href="/">${SITE}</a></header>
-<main>
-${body}
-</main>
-</body>
-</html>`;
-  return new Response(doc.value, { status, headers: HEADERS });
+  return renderPage(title, html`<a href="/">${SITE}</a>`, body, status);
 }
 
 // ---------- formátování ----------
-
-/** `2026-12-01T18:00` → „út 1. 12. 2026 v 18:00“ (místní čas akce, bez převodu zón). */
-function formatDate(s: string) {
-  const [date, time] = s.split("T");
-  const [y, m, d] = date.split("-").map(Number);
-  const wd = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("cs-CZ", { weekday: "short", timeZone: "UTC" });
-  return `${wd} ${d}. ${m}. ${y}${time ? ` v ${time.slice(0, 5)}` : ""}`;
-}
 
 /** 1 místo, 2–4 místa, 5+ míst. */
 const places = (n: number) => `${n} ${n === 1 ? "místo" : n >= 2 && n <= 4 ? "místa" : "míst"}`;
@@ -117,11 +61,17 @@ ${items.length ? html`<ul class="events">${items}</ul>` : html`<p class="empty">
 
 type FormState = { name?: string; email?: string; message?: string; error?: boolean };
 
-function detailPage(ev: EventRow & { upcoming: boolean }, state: FormState & { done?: boolean } = {}, status = 200) {
+const CODE_RE = /^\d{6}$/;
+
+function detailPage(ev: EventRow & { upcoming: boolean }, state: FormState & { done?: boolean; code?: string | null } = {}, status = 200) {
   const free = freeInfo(ev);
   let action: Safe;
   if (state.done) {
-    action = html`<p class="notice ok" role="status"><strong>Díky, registrace proběhla.</strong> Těšíme se na tebe.</p>`;
+    action = html`<div class="notice ok" role="status"><p><strong>Díky, registrace proběhla.</strong> Těšíme se na tebe.</p>${
+      state.code
+        ? html`<p>Tvůj kód pro vstup:</p><p class="code">${state.code}</p><p class="small">Ulož si ho nebo si stránku vyfoť, u vstupu ho nahlásíš.</p>`
+        : ""
+    }</div>`;
   } else if (!ev.upcoming) {
     action = html`<p class="notice">Akce už proběhla, registrace je uzavřená.</p>`;
   } else if (free.full && !state.message) {
@@ -174,12 +124,13 @@ async function submit(req: Bun.BunRequest<"/e/:slug">) {
     null;
   if (invalid) return detailPage(ev, { name, email, message: invalid, error: true }, 400);
 
-  const result = await register(ev.slug, name, email);
+  const { result, code } = await register(ev.slug, name, email);
   switch (result) {
     case "ok":
-      return redirect(`/e/${ev.slug}?ok=1`);
+      // Kód jde do adresy, ať ho děkovná stránka ukáže i po obnovení (PRG).
+      return redirect(`/e/${ev.slug}?ok=1&kod=${code}`);
     case "duplicate":
-      return detailPage(ev, { name, email, message: "Tento e-mail už je na akci registrovaný, není potřeba nic dalšího." }, 200);
+      return detailPage(ev, { name, email, message: "Tento e-mail už je na akci registrovaný. Kód pro vstup ti případně sdělí pořadatel." }, 200);
     case "full":
       // Mezitím se zaplnilo poslední místo – stránka ukáže „Akce je obsazená“ místo formuláře.
       return detailPage({ ...ev, registered: Math.max(ev.registered, ev.capacity ?? 0) }, {}, 409);
@@ -189,8 +140,6 @@ async function submit(req: Bun.BunRequest<"/e/:slug">) {
       return notFound();
   }
 }
-
-const redirect = (to: string) => new Response(null, { status: 303, headers: { Location: to } });
 
 /** Chyba (např. výpadek DB) → stránka 500 bez stack trace. */
 function safe<T extends string>(fn: (req: Bun.BunRequest<T>) => Promise<Response>) {
@@ -215,7 +164,9 @@ const server = Bun.serve({
       GET: safe(async (req) => {
         const ev = await getPublicEvent(req.params.slug);
         if (!ev) return notFound();
-        return detailPage(ev, { done: new URL(req.url).searchParams.has("ok") });
+        const q = new URL(req.url).searchParams;
+        const code = q.get("kod");
+        return detailPage(ev, { done: q.has("ok"), code: code && CODE_RE.test(code) ? code : null });
       }),
       POST: safe(submit),
     },

@@ -269,13 +269,17 @@ function detailView(ev, regs) {
   );
   if (ev.note) facts.append(el("dt", {}, "Poznámka"), el("dd", { class: "note" }, ev.note));
 
-  const RCOLS = ["Jméno", "E-mail", "Registrace", ""];
+  const RCOLS = ["Jméno", "E-mail", "Kód", "Registrace", "Dorazil", ""];
   const rows = regs.length
     ? regs.map((r) =>
         el("tr", {},
           td(RCOLS[0], el("strong", {}, r.name)),
           td(RCOLS[1], el("a", { href: `mailto:${r.email}` }, r.email)),
-          td(RCOLS[2], el("span", { class: "date" }, formatStamp(r.created_at))),
+          td(RCOLS[2], el("span", { class: "code" }, r.code)),
+          td(RCOLS[3], el("span", { class: "date" }, formatStamp(r.created_at))),
+          td(RCOLS[4], r.checked_in_at
+            ? el("span", { class: "date arrived" }, `✓ ${formatStamp(r.checked_in_at)}`)
+            : el("span", { class: "muted" }, "–")),
           td("", el("div", { class: "row-actions" },
             el("button", { type: "button", class: "danger", onclick: () => removeRegistration(ev, r) }, "Smazat"))),
         ))
@@ -285,7 +289,8 @@ function detailView(ev, regs) {
     el("h2", { class: "detail-title" }, ev.title),
     facts,
     el("div", { class: "detail-head" },
-      el("h3", {}, "Registrace ", el("span", { class: "count" }, `(${regs.length})`)),
+      el("h3", {}, "Registrace ", el("span", { class: "count" },
+        `(${regs.length}${regs.length ? `, dorazilo ${regs.filter((r) => r.checked_in_at).length}` : ""})`)),
       regs.length ? el("a", { class: "button", href: `/api/events/${ev.id}/registrations.csv`, download: "" }, "Export CSV") : "",
     ),
     el("table", {},

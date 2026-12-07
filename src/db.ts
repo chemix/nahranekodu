@@ -3,7 +3,7 @@
  * Veškeré SQL je tady, vždy přes tagged template literals Bun.SQL.
  */
 import { SQL } from "bun";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 
 export const STATUSES = ["planned", "confirmed", "done"] as const;
@@ -40,9 +40,16 @@ export type Registration = {
   event_id: number;
   name: string;
   email: string;
+  /** 6místný kód pro kontrolu u vstupu, unikátní v rámci akce. */
+  code: string;
+  /** Kdy revizor potvrdil příchod (`YYYY-MM-DD HH:MM:SS`), null = zatím nedorazil. */
+  checked_in_at: string | null;
   /** `YYYY-MM-DD HH:MM:SS`, čas databázového serveru. */
   created_at: string;
 };
+
+/** Kdo se přihlásil: majitel do administrace, nebo revizor do kontroly vstupu (/revizor). */
+export type Role = "admin" | "revizor";
 
 /**
  * Připojení k MySQL/MariaDB:
@@ -192,24 +199,66 @@ async function migrateLocked(db: SQL) {
       event_id   INT UNSIGNED NOT NULL,
       name       VARCHAR(200) NOT NULL,
       email      VARCHAR(254) NOT NULL,
+      code       CHAR(6)      NOT NULL,
+      checked_in_at DATETIME  NULL,
       created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
       UNIQUE KEY registrations_event_email (event_id, email),
+      UNIQUE KEY registrations_event_code (event_id, code),
       CONSTRAINT registrations_event FOREIGN KEY (event_id) REFERENCES events (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `;
+
+  // Kód pro vstup a potvrzení příchodu. Stávajícím registracím se kód dopočítá.
+  if (!(await hasColumn(db, "registrations", "code"))) {
+    await db`ALTER TABLE registrations ADD COLUMN code CHAR(6) NULL AFTER email`;
+  }
+  if (!(await hasColumn(db, "registrations", "checked_in_at"))) {
+    await db`ALTER TABLE registrations ADD COLUMN checked_in_at DATETIME NULL AFTER code`;
+  }
+  const noCode = await db`SELECT id, event_id FROM registrations WHERE code IS NULL ORDER BY id`;
+  if (noCode.length) {
+    const taken = new Set<string>(
+      (await db`SELECT event_id, code FROM registrations WHERE code IS NOT NULL`).map((r: any) => `${r.event_id}:${r.code}`),
+    );
+    for (const r of noCode) {
+      let code: string;
+      do code = newCode();
+      while (taken.has(`${r.event_id}:${code}`));
+      taken.add(`${r.event_id}:${code}`);
+      await db`UPDATE registrations SET code = ${code} WHERE id = ${r.id}`;
+    }
+  }
+  const [codeCol] = await db`
+    SELECT IS_NULLABLE AS nullable FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'registrations' AND COLUMN_NAME = 'code'
+  `;
+  if (codeCol?.nullable === "YES") {
+    await db`ALTER TABLE registrations MODIFY code CHAR(6) NOT NULL`;
+  }
+  if (!(await hasIndex(db, "registrations", "registrations_event_code"))) {
+    await db`ALTER TABLE registrations ADD UNIQUE KEY registrations_event_code (event_id, code)`;
+  }
 
   // id = SHA-256 tokenu z cookie. Únik tabulky tak neprozradí platné cookie.
   await db`
     CREATE TABLE IF NOT EXISTS sessions (
       id         CHAR(64) NOT NULL,
+      role       ENUM('admin', 'revizor') NOT NULL DEFAULT 'admin',
       expires_at DATETIME NOT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
       KEY sessions_expires_at (expires_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin
   `;
+  if (!(await hasColumn(db, "sessions", "role"))) {
+    // Dosavadní sessions patří administraci.
+    await db`ALTER TABLE sessions ADD COLUMN role ENUM('admin', 'revizor') NOT NULL DEFAULT 'admin' AFTER id`;
+  }
 }
+
+/** Náhodný kód 000000–999999. */
+const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 
 // ---------- slug ----------
 
@@ -378,7 +427,9 @@ export async function getPublicEvent(slug: string): Promise<(EventRow & { upcomi
   return row ? { ...fromDb(row), upcoming: Number(row.upcoming) === 1 } : null;
 }
 
-export type RegisterResult = "ok" | "not_found" | "closed" | "full" | "duplicate";
+export type RegisterResult =
+  | { result: "ok"; code: string }
+  | { result: "not_found" | "closed" | "full" | "duplicate"; code?: undefined };
 
 /**
  * Registrace na veřejnou akci. Řádek akce se zamkne (FOR UPDATE), takže souběžné
@@ -392,42 +443,150 @@ export async function register(slug: string, name: string, email: string): Promi
         WHERE events.slug = ${slug} AND events.is_public = 1
         FOR UPDATE
       `;
-      if (!ev) return "not_found";
-      if (Number(ev.upcoming) !== 1) return "closed";
+      if (!ev) return { result: "not_found" };
+      if (Number(ev.upcoming) !== 1) return { result: "closed" };
 
       // Kdo už registrovaný je, dozví se to i u plné akce.
       const [{ dup }] = await tx`
         SELECT COUNT(*) AS dup FROM registrations WHERE event_id = ${ev.id} AND email = ${email}
       `;
-      if (Number(dup) > 0) return "duplicate";
+      if (Number(dup) > 0) return { result: "duplicate" };
 
       if (ev.capacity !== null) {
         const [{ n }] = await tx`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ${ev.id}`;
-        if (Number(n) >= Number(ev.capacity)) return "full";
+        if (Number(n) >= Number(ev.capacity)) return { result: "full" };
       }
 
-      await tx`INSERT INTO registrations (event_id, name, email) VALUES (${ev.id}, ${name}, ${email})`;
-      return "ok";
+      // Řádek akce je zamčený, takže kód mezi kontrolou a INSERT nikdo jiný nezabere.
+      let code: string;
+      for (;;) {
+        code = newCode();
+        const [{ n }] = await tx`SELECT COUNT(*) AS n FROM registrations WHERE event_id = ${ev.id} AND code = ${code}`;
+        if (Number(n) === 0) break;
+      }
+      await tx`INSERT INTO registrations (event_id, name, email, code) VALUES (${ev.id}, ${name}, ${email}, ${code})`;
+      return { result: "ok", code };
     });
   } catch (e: any) {
     // Pojistka pro UNIQUE(event_id, email) – zámek akce by tomu měl zabránit dřív.
-    if (e?.errno === 1062 || e?.code === "ER_DUP_ENTRY") return "duplicate";
+    if (e?.errno === 1062 || e?.code === "ER_DUP_ENTRY") return { result: "duplicate" };
     throw e;
   }
 }
 
 // ---------- registrace (admin) ----------
 
+const REG_COLS = sql`
+  registrations.id, registrations.event_id, registrations.name, registrations.email, registrations.code,
+  DATE_FORMAT(registrations.checked_in_at, '%Y-%m-%d %H:%i:%s') AS checked_in_at,
+  DATE_FORMAT(registrations.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+`;
+
+const toRegistration = (r: any): Registration => ({
+  id: Number(r.id),
+  event_id: Number(r.event_id),
+  name: r.name,
+  email: r.email,
+  code: r.code,
+  checked_in_at: r.checked_in_at ?? null,
+  created_at: r.created_at,
+});
+
 export async function listRegistrations(eventId: number): Promise<Registration[]> {
   const rows = await sql`
-    SELECT id, event_id, name, email, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
-    FROM registrations WHERE event_id = ${eventId} ORDER BY created_at, id
+    SELECT ${REG_COLS} FROM registrations WHERE event_id = ${eventId} ORDER BY created_at, id
   `;
-  return rows.map((r: any) => ({ ...r, id: Number(r.id), event_id: Number(r.event_id) }));
+  return rows.map(toRegistration);
 }
 
 export async function deleteRegistration(id: number): Promise<boolean> {
   const res = await sql`DELETE FROM registrations WHERE id = ${id}`;
+  return res.affectedRows > 0;
+}
+
+// ---------- kontrola vstupu (revizor) ----------
+
+export type CheckinEvent = {
+  id: number;
+  title: string;
+  starts_at: string;
+  place: string | null;
+  registered: number;
+  checked_in: number;
+};
+
+const CHECKIN_EVENT_COLS = sql`
+  events.id, events.title, DATE_FORMAT(events.starts_at, '%Y-%m-%dT%H:%i') AS starts_at, events.has_time, events.place,
+  (SELECT COUNT(*) FROM registrations r WHERE r.event_id = events.id) AS registered,
+  (SELECT COUNT(*) FROM registrations r WHERE r.event_id = events.id AND r.checked_in_at IS NOT NULL) AS checked_in
+`;
+
+const toCheckinEvent = (r: any): CheckinEvent => ({
+  id: Number(r.id),
+  title: r.title,
+  starts_at: Number(r.has_time) ? r.starts_at : r.starts_at.slice(0, 10),
+  place: r.place,
+  registered: Number(r.registered),
+  checked_in: Number(r.checked_in),
+});
+
+/** Akce s registracemi od včerejška dál (podle hodin DB serveru), od nejbližší. */
+export async function listCheckinEvents(): Promise<CheckinEvent[]> {
+  const rows = await sql`
+    SELECT ${CHECKIN_EVENT_COLS} FROM events
+    WHERE events.starts_at >= CURDATE() - INTERVAL 1 DAY
+      AND EXISTS (SELECT 1 FROM registrations r WHERE r.event_id = events.id)
+    ORDER BY events.starts_at, events.id
+    LIMIT 50
+  `;
+  return rows.map(toCheckinEvent);
+}
+
+export async function getCheckinEvent(id: number): Promise<CheckinEvent | null> {
+  const [row] = await sql`SELECT ${CHECKIN_EVENT_COLS} FROM events WHERE events.id = ${id}`;
+  return row ? toCheckinEvent(row) : null;
+}
+
+export async function findRegistrationByCode(eventId: number, code: string): Promise<Registration | null> {
+  const [row] = await sql`SELECT ${REG_COLS} FROM registrations WHERE event_id = ${eventId} AND code = ${code}`;
+  return row ? toRegistration(row) : null;
+}
+
+export async function getRegistration(eventId: number, id: number): Promise<Registration | null> {
+  const [row] = await sql`SELECT ${REG_COLS} FROM registrations WHERE event_id = ${eventId} AND id = ${id}`;
+  return row ? toRegistration(row) : null;
+}
+
+/** Jiné akce, ke kterým kód patří (aby revizor poznal, že člověk přišel na špatnou akci). */
+export async function eventsWithCode(code: string, exceptEventId: number): Promise<CheckinEvent[]> {
+  const rows = await sql`
+    SELECT ${CHECKIN_EVENT_COLS} FROM events
+    WHERE events.id <> ${exceptEventId}
+      AND EXISTS (SELECT 1 FROM registrations r WHERE r.event_id = events.id AND r.code = ${code})
+    ORDER BY events.starts_at DESC
+    LIMIT 5
+  `;
+  return rows.map(toCheckinEvent);
+}
+
+export type CheckInResult = { result: "ok" | "already"; registration: Registration } | { result: "not_found" };
+
+/** Označí příchod. Druhé potvrzení stejného kódu čas nepřepíše, vrátí „already“. */
+export async function checkIn(eventId: number, code: string): Promise<CheckInResult> {
+  const res = await sql`
+    UPDATE registrations SET checked_in_at = NOW()
+    WHERE event_id = ${eventId} AND code = ${code} AND checked_in_at IS NULL
+  `;
+  const registration = await findRegistrationByCode(eventId, code);
+  if (!registration) return { result: "not_found" };
+  return { result: res.affectedRows > 0 ? "ok" : "already", registration };
+}
+
+/** Zruší potvrzený příchod (překlep revizora). */
+export async function undoCheckIn(eventId: number, id: number): Promise<boolean> {
+  const res = await sql`
+    UPDATE registrations SET checked_in_at = NULL WHERE event_id = ${eventId} AND id = ${id} AND checked_in_at IS NOT NULL
+  `;
   return res.affectedRows > 0;
 }
 
@@ -436,19 +595,20 @@ export async function deleteRegistration(id: number): Promise<boolean> {
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** Založí session a vrátí náhodný token pro cookie. */
-export async function createSession(days: number): Promise<string> {
+export async function createSession(days: number, role: Role = "admin"): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   await sql`
-    INSERT INTO sessions (id, expires_at)
-    VALUES (${hashToken(token)}, DATE_ADD(NOW(), INTERVAL ${days} DAY))
+    INSERT INTO sessions (id, role, expires_at)
+    VALUES (${hashToken(token)}, ${role}, DATE_ADD(NOW(), INTERVAL ${days} DAY))
   `;
   return token;
 }
 
-export async function isValidSession(token: string | null | undefined): Promise<boolean> {
+/** Platná session dané role – revizorova session do administrace nepustí a naopak. */
+export async function isValidSession(token: string | null | undefined, role: Role = "admin"): Promise<boolean> {
   if (!token) return false;
   const [{ n }] = await sql`
-    SELECT COUNT(*) AS n FROM sessions WHERE id = ${hashToken(token)} AND expires_at > NOW()
+    SELECT COUNT(*) AS n FROM sessions WHERE id = ${hashToken(token)} AND role = ${role} AND expires_at > NOW()
   `;
   return Number(n) > 0;
 }
