@@ -65,7 +65,10 @@ function page(title: string, body: Safe, opts: { status?: number; loggedIn?: boo
   return renderPage(`${title} – Kontrola vstupu`, header, body, opts.status ?? 200, { "Cache-Control": "no-store" });
 }
 
-const counts = (ev: CheckinEvent) => html`<span class="free">Dorazilo ${ev.checked_in} z ${ev.registered}</span>`;
+const counts = (ev: CheckinEvent) =>
+  html`<span class="free">Dorazilo ${ev.checked_in} z ${ev.registered}</span>${
+    ev.cancelled ? html` <span class="badge cancelled-event">Zrušená akce</span>` : ""
+  }`;
 
 const eventMeta = (ev: CheckinEvent) =>
   html`<p class="meta"><time datetime="${ev.starts_at}">${formatDate(ev.starts_at)}</time>${

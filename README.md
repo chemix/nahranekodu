@@ -3,7 +3,7 @@
 Přehled akcí, které pořádám, a veřejný web, kde se na ně lidé registrují.
 Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
 
-## Architektura: 3 služby, 1 databáze
+## Architektura: 4 služby, 1 databáze
 
 ```
                  ┌──────────────────────────────┐
@@ -13,16 +13,22 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
                  ┌──────────────────────────────┐  │   ┌──────────────────────────┐
   já (admin) ───▶│ admin :3001  src/admin.ts    │──┼──▶│ MySQL/MariaDB na serveru │
                  │ s přihlášením                │  │   │ (mimo compose, zálohy)   │
-                 └──────────────────────────────┘  │   └──────────────────────────┘
-                 ┌──────────────────────────────┐  │
-  revizor ──────▶│ check :3002  src/revizor.ts  │──┘
-                 │ heslo revizora               │
+                 └──────────────────────────────┘  │   │  + tabulka emails =      │
+                 ┌──────────────────────────────┐  │   │    fronta e-mailů        │
+  revizor ──────▶│ check :3002  src/revizor.ts  │──┤   └──────────────────────────┘
+                 │ heslo revizora               │  │
+                 └──────────────────────────────┘  │
+                 ┌──────────────────────────────┐  │        ┌──────────────┐
+  já (fronta) ──▶│ mail  :3003  src/mailer.ts   │──┴───────▶│ SMTP server  │
+                 │ worker + přehled fronty      │           └──────────────┘
                  └──────────────────────────────┘
 ```
 
 - **Jeden repozitář, jeden image** (`Dockerfile`). Služby se liší jen příkazem
-  (`bun src/admin.ts` / `bun src/web.ts` / `bun src/revizor.ts`) a portem. Každá má vlastní
-  (sub)doménu, např. check.nahranekodu.cz pro kontrolu vstupu.
+  (`bun src/admin.ts` / `bun src/web.ts` / `bun src/revizor.ts` / `bun src/mailer.ts`) a portem.
+  Každá má vlastní (sub)doménu, např. check.nahranekodu.cz pro kontrolu vstupu.
+- **`src/mailer.ts`** – fronta e-mailů (služba `mail`): odesílá potvrzení registrace, e-maily
+  o zrušení akce a připomínky den předem, viz [Fronta e-mailů](#fronta-e-mailů).
 - **`src/db.ts`** – sdílené připojení, schéma a veškeré SQL. Všechny služby při startu volají
   `migrate()`; běží pod zámkem `GET_LOCK`, takže současný start nevadí.
 - **`src/admin.ts`** – administrace: přehled akcí, přidání akce v modálním okně (tlačítko
@@ -50,6 +56,8 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
    ADMIN_PASSWORD=silne-heslo
    PUBLIC_URL=https://akce.example.cz     # adresa veřejného webu (pro odkazy z adminu)
    REVIZOR_PASSWORD=jine-heslo            # přihlášení revizora (služba check)
+   FRONTA_PASSWORD=dalsi-heslo            # přehled fronty e-mailů (služba mail)
+   MAIL_TRANSPORT=log                     # log = nasucho; smtp = skutečně posílat (viz níž)
    ```
 
 2. Spusť:
@@ -62,13 +70,14 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
    - veřejný web: http://localhost:3000
    - administrace: http://localhost:3001
    - kontrola vstupu: http://localhost:3002
+   - fronta e-mailů: http://localhost:3003
 
 Při prvním startu se schéma doplní samo (viz [Schéma](#schéma)), stávající data zůstanou.
 
 **Databáze na Linuxovém serveru:** `host.docker.internal` míří díky `extra_hosts: host-gateway`
 na hostitele. MariaDB ale musí poslouchat i na rozhraní Dockeru (ne jen `127.0.0.1`, viz
 `bind-address`) a uživatel DB musí mít povolený přístup ze sítě kontejnerů, např.
-`'kalendar'@'172.%'`. Porty 3000/3001/3002 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
+`'kalendar'@'172.%'`. Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
 (sub)doménu (např. `check.nahranekodu.cz` → 3002). Proxy má posílat `X-Forwarded-Proto: https`,
 aby cookie dostaly příznak `Secure`.
 
@@ -78,14 +87,25 @@ aby cookie dostaly příznak `Secure`.
 |------------------|------------|---------|----------------------------|-------|
 | `DATABASE_URL`   | všechny    | ano¹    | –                          | `mysql://uzivatel:heslo@host:3306/databaze` (i `mariadb://`) |
 | `DB_USER`, `DB_NAME`, `DB_SOCKET` / `DB_HOST`, `DB_PASSWORD`, `DB_PORT` | všechny | ano¹ | – | Alternativa k `DATABASE_URL`, předává ji VPS Centrum; socket má přednost, když v kontejneru existuje |
-| `PORT`           | všechny    | ne      | admin `3001`, web `3000`, check `3002` | Port HTTP serveru |
+| `PORT`           | všechny    | ne      | admin `3001`, web `3000`, check `3002`, mail `3003` | Port HTTP serveru |
 | `NODE_ENV`       | všechny    | ne      | `production` v image       | Mimo `production` se admin stránky sestavují při každém načtení |
 | `ADMIN_USER`     | admin      | ano     | –                          | Přihlašovací jméno |
 | `ADMIN_PASSWORD` | admin      | ano     | –                          | Heslo |
-| `PUBLIC_URL`     | admin      | ne      | – (compose: `http://localhost:3000`) | Základní adresa veřejného webu; bez ní admin odkaz na stránku akce neukáže |
+| `PUBLIC_URL`     | admin, web, mail | ne | – (compose: `http://localhost:3000`) | Základní adresa veřejného webu; bez ní admin odkaz na stránku akce neukáže a e-maily budou bez odkazu |
 | `SESSION_DAYS`   | admin      | ne      | `30`                       | Jak dlouho platí přihlášení |
 | `REVIZOR_PASSWORD` | check    | ano     | –                          | Heslo revizora pro kontrolu vstupu |
-| `SITE_TITLE`     | web        | ne      | `Akce`                     | Název v hlavičce veřejného webu |
+| `SITE_TITLE`     | web, admin, mail | ne | `Akce`                     | Název v hlavičce veřejného webu a v e-mailech |
+| `FRONTA_PASSWORD` | mail      | ano     | –                          | Heslo k přehledu fronty e-mailů |
+| `MAIL_TRANSPORT` | mail       | ne      | `log`                      | `log` = nasucho (nic neodejde, e-mail se jen označí jako odeslaný), `smtp` = posílat |
+| `MAIL_FROM`      | mail       | při smtp | –                         | Odesílatel, `Jméno <akce@domena.cz>` nebo jen adresa; musí to být schránka, přes kterou se posílá |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | mail | při smtp | – | Přístup ke schránce |
+| `SMTP_SECURE`    | mail       | ne      | `tls`                      | `tls` (port 465), `starttls` (587), `none` (jen lokální test) |
+| `SMTP_PORT`      | mail       | ne      | podle `SMTP_SECURE`        | |
+| `MAIL_REPLY_TO`  | mail       | ne      | –                          | Kam půjdou odpovědi |
+| `MAIL_REDIRECT_TO` | mail     | ne      | –                          | Test: vše se odešle jen na tuto adresu (předmět `[pro původní@adresa]`) |
+| `REMINDER_HOUR`  | mail       | ne      | `9`                        | Od kolika hodin (pražský čas) den před akcí jdou připomínky |
+| `MAIL_SEND_INTERVAL_MS` | mail | ne     | `1000` (smtp)              | Pauza mezi e-maily, ať hromadné zrušení nenarazí na limit schránky |
+| `MAIL_RETENTION_DAYS` | mail  | ne      | `180`                      | Po kolika dnech se vyřízené e-maily z fronty mažou |
 
 ¹ buď `DATABASE_URL`, nebo `DB_*`; když je nastavená kterákoli `DB_*`, použijí se ony.
 
@@ -104,6 +124,7 @@ export DATABASE_URL='mysql://kalendar:heslo@127.0.0.1:3306/kalendar'
 ADMIN_USER=admin ADMIN_PASSWORD='silne-heslo' PUBLIC_URL=http://localhost:3000 bun src/admin.ts
 bun src/web.ts
 REVIZOR_PASSWORD='jine-heslo' bun src/revizor.ts
+FRONTA_PASSWORD='dalsi-heslo' PUBLIC_URL=http://localhost:3000 bun src/mailer.ts   # nasucho
 ```
 
 ## Schéma
@@ -122,7 +143,19 @@ nemaže.
   `UNIQUE(event_id, email)`, `UNIQUE(event_id, code)`, smazáním akce zmizí i její registrace
   (`ON DELETE CASCADE`). `code` je náhodný 6místný kód pro vstup (stávajícím registracím
   se při migraci dopočítá), `checked_in_at` čas potvrzení příchodu.
-- `sessions` – přihlášení; `role` = `admin` (administrace) nebo `revizor` (kontrola vstupu).
+- `sessions` – přihlášení; `role` = `admin` (administrace), `revizor` (kontrola vstupu)
+  nebo `fronta` (přehled fronty e-mailů).
+- `events.status` má navíc `cancelled` (zrušená akce).
+- `emails` – fronta e-mailů (outbox), viz [Fronta e-mailů](#fronta-e-mailů). Smazáním akce
+  nebo registrace historie e-mailů nezmizí (`ON DELETE SET NULL`).
+
+### Čas
+
+Časy akcí (`starts_at`) jsou místní (Europe/Prague) bez zóny. Bun.SQL přepíná každé spojení
+do UTC (`time_zone = '+00:00'`), proto se časová razítka (`created_at`, `checked_in_at`,
+sessions, fronta e-mailů) ukládají v UTC a `db.ts` je při čtení převádí na místní čas
+(`src/time.ts`). Porovnání se začátkem akce („nadcházející“, výběr akcí pro revizora,
+připomínky) dostává místní „teď“ z aplikace, nezávisle na nastavení DB serveru.
 
 ## Veřejný web (`src/web.ts`)
 
@@ -135,11 +168,12 @@ nemaže.
   registrace a při plné kapacitě se odmítne zprávou „Akce je obsazená“. Souběžné registrace
   na stejnou akci tak kapacitu nepřekročí.
 - Po registraci děkovná stránka ukáže **6místný kód pro vstup** (`?ok=1&kod=…`, přežije
-  obnovení stránky). E-mailem se zatím neposílá.
+  obnovení stránky) a stejný kód přijde v potvrzovacím e-mailu.
 - Opakovaný e-mail (bez ohledu na velikost písmen) dostane přátelskou hlášku, ne chybu
   (kód se z bezpečnostních důvodů znovu neukáže, zná ho pořadatel z administrace).
-- Na proběhlou nebo neveřejnou akci se registrovat nejde. „Nadcházející“ se počítá podle
-  hodin databázového serveru; celodenní akce platí do konce dne.
+- Na proběhlou, zrušenou nebo neveřejnou akci se registrovat nejde. Zrušená akce v seznamu
+  není, její stránka ukáže „Akce je zrušená“. „Nadcházející“ se počítá podle
+  pražského času; celodenní akce platí do konce dne.
 - Poznámka k akci je interní a na veřejném webu se nezobrazuje.
 - Proti robotům je ve formuláři skryté pole (honeypot). Stránky posílají přísnou CSP
   (žádné skripty).
@@ -165,6 +199,58 @@ Samostatná služba `check` (`src/revizor.ts`, port 3002) pro vlastní subdomén
 4. Po potvrzení se vrátí na zadání dalšího kódu; omyl jde hned vrátit odkazem **Vrátit**.
 
 Admin vidí kód a čas příchodu v detailu akce i v CSV exportu.
+
+## Fronta e-mailů
+
+Samostatná služba `mail` (`src/mailer.ts`, port 3003) pro vlastní subdoménu, např.
+`fronta.nahranekodu.cz`. Fronta je tabulka `emails` v databázi, žádný RabbitMQ ani jiný broker.
+
+**Kdy vzniká e-mail** – vždy ve stejné transakci jako změna, která ho vyvolala (buď obojí, nebo nic):
+
+| Druh | Kdy | Obsah |
+|---|---|---|
+| Potvrzení registrace | registrace na webu | kód pro vstup, kdy, kde, odkaz na akci |
+| Zrušení akce | admin přepne akci na stav **Zrušená** | všem registrovaným; čekající potvrzení a připomínky se zruší |
+| Připomínka | den před akcí od `REMINDER_HOUR` (9:00) | kód pro vstup, kdy, kde; jen těm, kdo se registrovali dřív než den před akcí |
+
+- Text (HTML + prostý text, `src/mail-templates.ts`) se vyrenderuje už při zařazení, takže fronta
+  ukazuje přesně to, co odešlo. Interní poznámka akce se do e-mailů nedostane.
+- Každý e-mail vznikne pro registraci nejvýš jednou (`dedupe_key`), opakované zrušení ani
+  restart služby nic nezdvojí. Smazání registrace nebo akce zruší její čekající e-maily.
+- Worker si e-mail vezme přes `SELECT … FOR UPDATE SKIP LOCKED` (MariaDB ≥ 10.6 / MySQL ≥ 8),
+  označí ho `sending` na 5 minut a po odeslání `sent`. Dočasná chyba (4xx, výpadek) → nový
+  pokus za 1, 5, 30, 120 minut, po 5 pokusech `failed`. Trvalá chyba (5xx) → hned `failed`.
+  Když služba spadne uprostřed odesílání, e-mail se po 5 minutách vrátí do fronty.
+- „Zítra“ a „od 9:00“ se počítá v pražském čase (viz [Čas](#čas)).
+- SMTP klient je vlastní (`src/smtp.ts`, bez závislostí): implicitní TLS (465) nebo STARTTLS
+  (587), `AUTH PLAIN/LOGIN`, MIME `multipart/alternative` v UTF-8. Certifikát serveru se ověřuje.
+
+| Cesta | Popis |
+|---|---|
+| `/` | Přihlášení heslem `FRONTA_PASSWORD` (role `fronta`, cookie `fsid`), pak přehled: počty a filtr podle stavu (`?stav=queued…`), obnovuje se každých 15 s |
+| `/email/:id` | Detail: stav, pokusy, chyba, náhled HTML (`<iframe sandbox>`) a textová verze |
+| `POST /email/:id/znovu` | Chybný e-mail zpět do fronty (zrušený jen když ještě dává smysl) |
+| `POST /email/:id/zrusit` | Zruší čekající e-mail |
+
+**Nasucho (výchozí, dev a staging):** `MAIL_TRANSPORT=log` nic neodesílá – worker e-mail projde
+stejnou cestou, vypíše ho do logu a označí jako odeslaný se štítkem **nasucho**. Ve frontě je
+vidět celý obsah.
+
+**Produkce – SMTP u Váš Hostingu:** ve VPS Centru založ schránku (např. `akce@nahranekodu.cz`)
+a nastav:
+
+```sh
+MAIL_TRANSPORT=smtp
+MAIL_FROM="Moje akce <akce@nahranekodu.cz>"
+SMTP_HOST=…            # SMTP server schránky (podle VPS Centra)
+SMTP_PORT=465
+SMTP_SECURE=tls
+SMTP_USER=akce@nahranekodu.cz
+SMTP_PASSWORD=…
+```
+
+Bez SPF/DKIM záznamů domény skončí e-maily snadno ve spamu – ověř je v DNS. Před ostrým
+provozem se hodí `MAIL_REDIRECT_TO=tvoje@adresa` (vše odejde jen tobě).
 
 ## Administrace (`src/admin.ts`)
 
@@ -192,7 +278,7 @@ Admin vidí kód a čas příchodu v detailu akce i v CSV exportu.
 
 Pole akce: `title` (povinné, max. 200), `starts_at` (povinné, `YYYY-MM-DD` nebo
 `YYYY-MM-DDTHH:MM`), `place` (max. 200), `capacity` (celé číslo ≥ 0, prázdné = bez omezení),
-`status` (`planned` | `confirmed` | `done`), `note`, `is_public` (bool). Chyby vrací
+`status` (`planned` | `confirmed` | `done` | `cancelled`; přechod na `cancelled` rozešle e-maily o zrušení), `note`, `is_public` (bool). Chyby vrací
 `{ "error": "…" }`.
 
 ```sh
@@ -205,14 +291,19 @@ curl -b jar.txt -X PATCH localhost:3001/api/events/1 -d '{"is_public":false}'
 ## Struktura
 
 ```
-compose.yaml              služby admin + web (jeden image), DB je externí
+compose.yaml              služby admin, web, check, mail (jeden image), DB je externí
+compose.staging.yaml      lokální staging na *.lithium.klab.cz (DB přes socket)
 Dockerfile                image pro všechny služby (výchozí CMD = admin)
 .env.example              vzor proměnných pro compose
 src/db.ts                 sdílený přístup k DB, schéma a migrace
 src/admin.ts              administrace (Bun.serve, přihlášení, JSON API)
 src/web.ts                veřejný web (serverové HTML, registrace)
 src/revizor.ts            kontrola vstupu pro revizora (služba check)
-src/html.ts               sdílené serverové HTML (escapování, stránka) pro web.ts a revizor.ts
+src/mailer.ts             fronta e-mailů: worker, připomínky, přehled (služba mail)
+src/mail-templates.ts     texty e-mailů (potvrzení, zrušení, připomínka)
+src/smtp.ts               minimální SMTP klient (TLS/STARTTLS, MIME)
+src/time.ts               místní čas (Europe/Prague) a převody z/do UTC
+src/html.ts               sdílené serverové HTML (escapování, stránka) pro web, revizora a frontu
 public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
 scripts/import-sqlite.ts  jednorázový import ze staré SQLite DB
@@ -238,14 +329,37 @@ mysqldump -u kalendar -p kalendar > moje-akce.sql
 mysql -u kalendar -p kalendar < moje-akce.sql
 ```
 
+## Lokální staging (lithium.klab.cz)
+
+Náhled na vývojovém stroji, samostatný compose projekt `nahranekodu-staging`:
+
+```sh
+cp .env.staging.example .env.staging   # vyplň hesla; soubor se necommituje
+docker compose -f compose.staging.yaml up -d --build
+docker compose -f compose.staging.yaml logs -f
+```
+
+| Služba | Adresa | Port (jen 127.0.0.1) |
+|---|---|---|
+| web   | https://front-nahranekodu.lithium.klab.cz | 3101 |
+| admin | https://admin-nahranekodu.lithium.klab.cz | 3102 |
+| check | https://check-nahranekodu.lithium.klab.cz | 3103 |
+| mail  | https://fronta-nahranekodu.lithium.klab.cz | 3104 |
+
+- HTTPS a subdomény řeší nginx hostitele: `/etc/nginx/sites-available/nahranekodu-staging.conf`.
+- Fronta běží nasucho (`MAIL_TRANSPORT=log` v `.env.staging`), nic se neodesílá.
+- DB: MariaDB hostitele přes socket (`/run/mysqld` je připojený do kontejnerů), uživatel
+  `nahranekodu` (jen `@localhost`), databáze `nahranekodu_dev`. Uživatel smí zakládat další
+  databáze `nahranekodu_*` – pro jiný test stačí změnit `DB_NAME` v `.env.staging`.
+
 ## Provoz jako Docker aplikace ve VPS Centru (bez compose)
 
 VPS Centrum (Váš Hosting) spouští `Dockerfile` jako jednu aplikaci a připojení k DB předává
 v `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_SOCKET` (heslo případně doplň do `DB_PASSWORD`).
 Výchozí `CMD` image spouští administraci, takže dosavadní nasazení funguje beze změny
 (nastav `ADMIN_USER`, `ADMIN_PASSWORD`, `PUBLIC_URL`; `PORT` nastavuje platforma).
-Veřejný web a kontrola vstupu jsou další aplikace ze stejného kódu s příkazem
-`bun src/web.ts`, resp. `bun src/revizor.ts`
+Veřejný web, kontrola vstupu a fronta e-mailů jsou další aplikace ze stejného kódu s příkazem
+`bun src/web.ts`, `bun src/revizor.ts`, resp. `bun src/mailer.ts`
 (jestli jde příkaz ve VPS Centru přepsat, jsem neověřoval; jinak použij docker compose).
 
 Zip pro nahrání obsahuje jen kód – nikdy `.env` ani `data/`:

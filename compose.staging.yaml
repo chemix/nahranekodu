@@ -1,0 +1,56 @@
+# Lokální náhledový staging (lithium.klab.cz) – samostatný compose projekt vedle produkčního compose.yaml.
+#
+#   docker compose -f compose.staging.yaml up -d --build
+#
+#   web    front-nahranekodu.lithium.klab.cz  → 127.0.0.1:3101
+#   admin  admin-nahranekodu.lithium.klab.cz  → 127.0.0.1:3102
+#   check  check-nahranekodu.lithium.klab.cz  → 127.0.0.1:3103
+#   mail   fronta-nahranekodu.lithium.klab.cz → 127.0.0.1:3104  (MAIL_TRANSPORT=log: nic neodesílá)
+#
+# Porty jsou jen na loopbacku, ven je publikuje nginx hostitele (HTTPS, X-Forwarded-Proto).
+# Databáze běží na hostiteli. Kontejnery se připojují přes jeho socket (připojený svazek),
+# protože uživatel nahranekodu má práva jen jako @localhost – stejně jako na produkci ve VPS Centru.
+# Proměnné jsou v .env.staging (vzor .env.staging.example, necommitovat).
+
+name: nahranekodu-staging
+
+x-app: &app
+  build: .
+  image: moje-akce:staging
+  restart: unless-stopped
+  env_file: .env.staging
+  volumes:
+    - /run/mysqld:/run/mysqld
+
+services:
+  web:
+    <<: *app
+    command: ["bun", "src/web.ts"]
+    ports:
+      - "127.0.0.1:3101:3000"
+    environment:
+      PORT: 3000
+
+  admin:
+    <<: *app
+    command: ["bun", "src/admin.ts"]
+    ports:
+      - "127.0.0.1:3102:3001"
+    environment:
+      PORT: 3001
+
+  check:
+    <<: *app
+    command: ["bun", "src/revizor.ts"]
+    ports:
+      - "127.0.0.1:3103:3002"
+    environment:
+      PORT: 3002
+
+  mail:
+    <<: *app
+    command: ["bun", "src/mailer.ts"]
+    ports:
+      - "127.0.0.1:3104:3003"
+    environment:
+      PORT: 3003

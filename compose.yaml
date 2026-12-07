@@ -1,8 +1,9 @@
-# Moje akce – dvě služby z jednoho image, sdílená MySQL/MariaDB na hlavním serveru.
+# Moje akce – čtyři služby z jednoho image, sdílená MySQL/MariaDB na hlavním serveru.
 #
 #   admin  administrace s přihlášením  → http://server:3001
 #   web    veřejný web s registracemi  → http://server:3000
 #   check  kontrola vstupu (revizor)   → http://server:3002  (vlastní subdoména, např. check.nahranekodu.cz)
+#   mail   fronta a odesílání e-mailů  → http://server:3003  (vlastní subdoména, např. fronta.nahranekodu.cz)
 #
 # Databáze v compose záměrně není: běží na hostiteli (zálohuje se spolu s ostatními
 # databázemi serveru). Kontejnery na ni vidí přes host.docker.internal.
@@ -28,6 +29,7 @@ services:
       ADMIN_USER: ${ADMIN_USER:?Nastav ADMIN_USER v .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Nastav ADMIN_PASSWORD v .env}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      SITE_TITLE: ${SITE_TITLE:-Akce}
       SESSION_DAYS: ${SESSION_DAYS:-30}
 
   web:
@@ -39,6 +41,7 @@ services:
       PORT: 3000
       DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       SITE_TITLE: ${SITE_TITLE:-Akce}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
 
   check:
     <<: *app
@@ -49,3 +52,27 @@ services:
       PORT: 3002
       DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       REVIZOR_PASSWORD: ${REVIZOR_PASSWORD:?Nastav REVIZOR_PASSWORD v .env}
+
+  # Text e-mailů vzniká už při zařazení do fronty (web, admin), proto PUBLIC_URL a SITE_TITLE
+  # potřebují i ty služby. Bez MAIL_TRANSPORT=smtp se nic neodesílá (režim nasucho).
+  mail:
+    <<: *app
+    command: ["bun", "src/mailer.ts"]
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: 3003
+      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
+      FRONTA_PASSWORD: ${FRONTA_PASSWORD:?Nastav FRONTA_PASSWORD v .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      SITE_TITLE: ${SITE_TITLE:-Akce}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-log}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
+      MAIL_REDIRECT_TO: ${MAIL_REDIRECT_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-tls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      REMINDER_HOUR: ${REMINDER_HOUR:-9}

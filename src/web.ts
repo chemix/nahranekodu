@@ -72,6 +72,8 @@ function detailPage(ev: EventRow & { upcoming: boolean }, state: FormState & { d
         ? html`<p>Tvůj kód pro vstup:</p><p class="code">${state.code}</p><p class="small">Ulož si ho nebo si stránku vyfoť, u vstupu ho nahlásíš.</p>`
         : ""
     }</div>`;
+  } else if (ev.status === "cancelled") {
+    action = html`<p class="notice err">Akce je zrušená, registrace je uzavřená.</p>`;
   } else if (!ev.upcoming) {
     action = html`<p class="notice">Akce už proběhla, registrace je uzavřená.</p>`;
   } else if (free.full && !state.message) {
@@ -92,7 +94,7 @@ function detailPage(ev: EventRow & { upcoming: boolean }, state: FormState & { d
 <article>
   <h1>${ev.title}</h1>
   ${eventMeta(ev)}
-  ${ev.upcoming ? html`<p class="free${free.full ? " full" : ""}">${free.text}</p>` : ""}
+  ${ev.upcoming && ev.status !== "cancelled" ? html`<p class="free${free.full ? " full" : ""}">${free.text}</p>` : ""}
   ${action}
 </article>`,
     status,
@@ -136,6 +138,8 @@ async function submit(req: Bun.BunRequest<"/e/:slug">) {
       return detailPage({ ...ev, registered: Math.max(ev.registered, ev.capacity ?? 0) }, {}, 409);
     case "closed":
       return detailPage({ ...ev, upcoming: false }, {}, 409);
+    case "cancelled":
+      return detailPage({ ...ev, status: "cancelled" }, {}, 409);
     case "not_found":
       return notFound();
   }

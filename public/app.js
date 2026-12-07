@@ -1,4 +1,4 @@
-const STATUS_LABELS = { planned: "Plánovaná", confirmed: "Potvrzená", done: "Proběhlá" };
+const STATUS_LABELS = { planned: "Plánovaná", confirmed: "Potvrzená", done: "Proběhlá", cancelled: "Zrušená" };
 const COLS = ["Datum", "Název", "Místo", "Obsazenost", "Veřejná", "Stav", "Poznámka", ""];
 
 const $ = (sel) => document.querySelector(sel);
@@ -178,6 +178,9 @@ function editRow(ev) {
     const fields = Object.values(inputs);
     const invalid = fields.find((f) => !f.checkValidity());
     if (invalid) return invalid.reportValidity();
+    // Zrušení akce rozešle e-maily všem registrovaným – to už nejde vzít zpět.
+    if (inputs.status.value === "cancelled" && ev.status !== "cancelled" && ev.registered > 0 &&
+        !confirm(`Zrušit akci „${ev.title}“? Registrovaným (${ev.registered}) odejde e-mail, že se akce nekoná.`)) return;
     try {
       await api(`/api/events/${ev.id}`, { method: "PATCH", body: JSON.stringify(formToObject(fields)) });
       editingId = null;

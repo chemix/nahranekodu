@@ -9,6 +9,7 @@
   --planned: #6b7280;
   --confirmed: #15803d;
   --done: #7c3aed;
+  --cancelled: #c2410c;
   --radius: 8px;
   color-scheme: light dark;
 }
@@ -26,6 +27,7 @@
     --planned: #9aa0a6;
     --confirmed: #4ade80;
     --done: #b794f6;
+    --cancelled: #f08a5d;
   }
 }
 /* …nebo ručně zvolené přepínačem. */
@@ -40,6 +42,7 @@
   --planned: #9aa0a6;
   --confirmed: #4ade80;
   --done: #b794f6;
+  --cancelled: #f08a5d;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -188,6 +191,8 @@ tr.editing { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .badge.planned { color: var(--planned); }
 .badge.confirmed { color: var(--confirmed); }
 .badge.done { color: var(--done); }
+.badge.cancelled { color: var(--cancelled); }
+tr.st-cancelled a.title { text-decoration: line-through; }
 
 /* ---------- obsazenost, zveřejnění, detail akce ---------- */
 a { color: var(--accent); }
