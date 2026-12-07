@@ -10,4 +10,4 @@ __MACOSX/
 .git/
 .env
 .env.*
-CLAUDE.md
+AGENTS.md
