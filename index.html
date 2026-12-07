@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Stránka nic nikam neposílá: žádné externí zdroje ani síťové požadavky. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Moje akce – generátor proměnných prostředí</title>
+<style>
+  :root {
+    --bg: #f6f3ec; --panel: #fffdf8; --ink: #1f2420; --muted: #5d655f; --line: #d9d3c4;
+    --accent: #1f6f5c; --accent-ink: #fff; --warn: #8a4b00; --warn-bg: #fff3dc; --code-bg: #1c211e; --code-ink: #e8efe9;
+    --focus: #c2721b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151816; --panel: #1d211e; --ink: #e6ebe7; --muted: #9aa39d; --line: #333a35;
+      --accent: #5cc3a6; --accent-ink: #0d1411; --warn: #f0b862; --warn-bg: #2d2416; --code-bg: #0e110f; --code-ink: #dbe7df;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header, main, footer { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 36px; padding-bottom: 8px; }
+  h1 { font-size: 1.75rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); max-width: 62ch; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; padding-top: 20px; padding-bottom: 40px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+  .mode label { display: block; border: 2px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel); cursor: pointer; }
+  .mode label:has(input:checked) { border-color: var(--accent); }
+  .mode input { accent-color: var(--accent); margin-right: 6px; }
+  .mode b { display: inline; }
+  .mode small { display: block; color: var(--muted); margin-top: 2px; }
+
+  fieldset { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 0 0 16px; padding: 12px 16px 6px; }
+  legend { font-weight: 650; padding: 0 6px; }
+  .field { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 4px 12px; align-items: center; margin-bottom: 10px; }
+  @media (max-width: 520px) { .field { grid-template-columns: 1fr; } }
+  .field > label { font-size: 0.92rem; }
+  .field > label code { display: block; font-size: 0.78rem; color: var(--muted); }
+  .field .hint { grid-column: 2; font-size: 0.82rem; color: var(--muted); margin-top: -2px; }
+  @media (max-width: 520px) { .field .hint { grid-column: 1; } }
+  .row { display: flex; gap: 6px; }
+  input[type=text], input[type=number], input[type=url], input[type=email], select {
+    width: 100%; min-width: 0; font: inherit; font-size: 0.95rem; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
+  }
+  input.secret { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 0.88rem; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 12px; font-size: 0.92rem; }
+  .check input { accent-color: var(--accent); margin-top: 4px; }
+  button { font: inherit; font-size: 0.9rem; border-radius: 7px; padding: 7px 12px; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--ink); white-space: nowrap; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .gen-all { margin: 0 0 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .gen-all span { color: var(--muted); font-size: 0.88rem; }
+  [hidden] { display: none !important; }
+
+  .out { position: sticky; top: 16px; }
+  .out-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .out-head h2 { font-size: 1.05rem; margin: 0; }
+  .out-head .row { flex-wrap: wrap; }
+  textarea { width: 100%; min-height: 460px; resize: vertical; font: 0.86rem/1.55 ui-monospace, "SFMono-Regular", Menlo, monospace;
+    background: var(--code-bg); color: var(--code-ink); border: 0; border-radius: 10px; padding: 14px 16px; }
+  .notes { margin: 12px 0 0; padding: 0; list-style: none; font-size: 0.88rem; color: var(--muted); }
+  .notes li { margin-bottom: 6px; }
+  .notes li.warn { color: var(--warn); background: var(--warn-bg); border-radius: 7px; padding: 6px 10px; }
+  .status { font-size: 0.85rem; color: var(--accent); min-height: 1.2em; }
+  code { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 0.9em; }
+  footer { color: var(--muted); font-size: 0.85rem; padding-bottom: 32px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Moje akce – generátor proměnných prostředí</h1>
+  <p>Vyplň formulář a zkopíruj výsledek do souboru <code>.env</code> nebo do okna
+    „Env proměnné“ ve VPS Centru. Vše se počítá jen v tomto prohlížeči: hesla se nikam
+    neodesílají ani neukládají.</p>
+</header>
+
+<main>
+<form id="form" autocomplete="off" novalidate>
+  <div class="mode" role="radiogroup" aria-label="Kam proměnné patří">
+    <label><input type="radio" name="mode" value="local" checked><b>Lokálně</b>
+      <small>soubor <code>.env</code> pro <code>docker compose</code></small></label>
+    <label><input type="radio" name="mode" value="vpsc"><b>VPS Centrum</b>
+      <small>vas-hosting.cz, okno „Env proměnné“ Docker aplikace</small></label>
+  </div>
+
+  <div class="gen-all">
+    <button type="button" class="primary" id="gen-all">Vygenerovat všechna hesla</button>
+    <span>nová hesla aplikace a databáze; heslo schránky jen když je prázdné</span>
+  </div>
+
+  <fieldset>
+    <legend>Databáze (MariaDB přes socket)</legend>
+    <label class="check vpsc-only"><input type="checkbox" id="db_from_wizard">
+      <span>Databáze je vybraná v průvodci VPS Centra – <code>DB_*</code> předá samo, nevypisovat je</span></label>
+    <div class="db-fields">
+      <div class="field">
+        <label for="DB_NAME">Název databáze <code>DB_NAME</code></label>
+        <input type="text" id="DB_NAME" value="kalendar" spellcheck="false">
+        <div class="hint vpsc-only">Ve VPS Centru je uživatel stejný jako název databáze.</div>
+      </div>
+      <div class="field local-only">
+        <label for="DB_USER">Uživatel <code>DB_USER</code></label>
+        <input type="text" id="DB_USER" value="kalendar" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="DB_PASSWORD">Heslo <code>DB_PASSWORD</code></label>
+        <div class="row"><input type="text" class="secret" id="DB_PASSWORD" data-secret spellcheck="false"><button type="button" data-gen="DB_PASSWORD">Generovat</button></div>
+        <div class="hint">Vygenerované heslo musíš nastavit i v databázi (lokálně <code>ALTER USER</code>, ve VPS Centru změna hesla databáze).</div>
+      </div>
+      <div class="field">
+        <label for="DB_SOCKET">Socket <code>DB_SOCKET</code></label>
+        <input type="text" id="DB_SOCKET" value="/var/run/mysqld/mysqld.sock" spellcheck="false">
+      </div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Administrace</legend>
+    <div class="field">
+      <label for="ADMIN_USER">Přihlašovací jméno <code>ADMIN_USER</code></label>
+      <input type="text" id="ADMIN_USER" value="admin" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="ADMIN_PASSWORD">Heslo <code>ADMIN_PASSWORD</code></label>
+      <div class="row"><input type="text" class="secret" id="ADMIN_PASSWORD" data-secret spellcheck="false"><button type="button" data-gen="ADMIN_PASSWORD">Generovat</button></div>
+    </div>
+    <div class="field">
+      <label for="SESSION_DAYS">Platnost přihlášení (dny) <code>SESSION_DAYS</code></label>
+      <input type="number" id="SESSION_DAYS" min="1" step="1" placeholder="30">
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Veřejný web</legend>
+    <div class="field">
+      <label for="PUBLIC_URL">Adresa webu <code>PUBLIC_URL</code></label>
+      <input type="url" id="PUBLIC_URL" spellcheck="false">
+      <div class="hint">Z ní admin a e-maily skládají odkazy na akce.</div>
+    </div>
+    <div class="field">
+      <label for="SITE_TITLE">Název <code>SITE_TITLE</code></label>
+      <input type="text" id="SITE_TITLE" placeholder="Akce">
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Kontrola vstupu a fronta e-mailů</legend>
+    <div class="field">
+      <label for="REVIZOR_PASSWORD">Heslo revizora <code>REVIZOR_PASSWORD</code></label>
+      <div class="row"><input type="text" class="secret" id="REVIZOR_PASSWORD" data-secret spellcheck="false"><button type="button" data-gen="REVIZOR_PASSWORD">Generovat</button></div>
+    </div>
+    <div class="field">
+      <label for="FRONTA_PASSWORD">Heslo k frontě <code>FRONTA_PASSWORD</code></label>
+      <div class="row"><input type="text" class="secret" id="FRONTA_PASSWORD" data-secret spellcheck="false"><button type="button" data-gen="FRONTA_PASSWORD">Generovat</button></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Odesílání e-mailů</legend>
+    <div class="field">
+      <label for="MAIL_TRANSPORT">Režim <code>MAIL_TRANSPORT</code></label>
+      <select id="MAIL_TRANSPORT">
+        <option value="log">log – nasucho, nic se neodešle</option>
+        <option value="smtp">smtp – skutečně posílat</option>
+      </select>
+    </div>
+    <div id="smtp" hidden>
+      <div class="field">
+        <label for="MAIL_FROM">Odesílatel <code>MAIL_FROM</code></label>
+        <input type="text" id="MAIL_FROM" placeholder="akce@domena.cz" spellcheck="false">
+        <div class="hint">Schránka, přes kterou se posílá; i ve tvaru <code>Jméno &lt;akce@domena.cz&gt;</code>.</div>
+      </div>
+      <div class="field">
+        <label for="SMTP_HOST">SMTP server <code>SMTP_HOST</code></label>
+        <input type="text" id="SMTP_HOST" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="SMTP_SECURE">Zabezpečení <code>SMTP_SECURE</code></label>
+        <select id="SMTP_SECURE">
+          <option value="tls">tls – port 465</option>
+          <option value="starttls">starttls – port 587</option>
+          <option value="none">none – jen lokální test</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="SMTP_PORT">Port <code>SMTP_PORT</code></label>
+        <input type="number" id="SMTP_PORT" min="1" max="65535" placeholder="podle zabezpečení">
+      </div>
+      <div class="field">
+        <label for="SMTP_USER">Uživatel <code>SMTP_USER</code></label>
+        <input type="text" id="SMTP_USER" spellcheck="false">
+        <div class="hint">Prázdné = stejné jako adresa odesílatele.</div>
+      </div>
+      <div class="field">
+        <label for="SMTP_PASSWORD">Heslo schránky <code>SMTP_PASSWORD</code></label>
+        <div class="row"><input type="text" class="secret" id="SMTP_PASSWORD" spellcheck="false"><button type="button" data-gen="SMTP_PASSWORD">Generovat</button></div>
+        <div class="hint">Vygenerované heslo nastav i u schránky.</div>
+      </div>
+      <div class="field">
+        <label for="MAIL_REPLY_TO">Odpovědi na <code>MAIL_REPLY_TO</code></label>
+        <input type="email" id="MAIL_REPLY_TO" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="MAIL_REDIRECT_TO">Test: vše jen na <code>MAIL_REDIRECT_TO</code></label>
+        <input type="email" id="MAIL_REDIRECT_TO" spellcheck="false">
+      </div>
+    </div>
+    <div class="field">
+      <label for="REMINDER_HOUR">Připomínky od (hodina) <code>REMINDER_HOUR</code></label>
+      <input type="number" id="REMINDER_HOUR" min="0" max="23" placeholder="9">
+    </div>
+  </fieldset>
+</form>
+
+<section class="out" aria-labelledby="out-title">
+  <div class="out-head">
+    <h2 id="out-title">Výsledek</h2>
+    <div class="row">
+      <button type="button" class="primary" id="copy">Kopírovat</button>
+      <button type="button" id="download">Stáhnout .env</button>
+    </div>
+  </div>
+  <textarea id="output" readonly spellcheck="false" aria-label="Vygenerované proměnné"></textarea>
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+  <ul class="notes" id="notes"></ul>
+</section>
+</main>
+
+<footer>
+  Popis všech proměnných je v README projektu. Prázdná volitelná pole se do výsledku nezapisují,
+  použije se výchozí hodnota. <code>PORT</code> nastavuje <code>compose.yaml</code>, resp. VPS Centrum samo.
+</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const form = $("form");
+
+// Hesla: 24 znaků z [A-Za-z0-9], bez dvojznačných znaků; bezpečné v .env, URL i shellu.
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+function password(len = 24) {
+  const out = [];
+  const max = 256 - (256 % ALPHABET.length); // bez zkreslení modulem
+  while (out.length < len) {
+    for (const b of crypto.getRandomValues(new Uint8Array(len * 2))) {
+      if (b < max && out.length < len) out.push(ALPHABET[b % ALPHABET.length]);
+    }
+  }
+  return out.join("");
+}
+
+const mode = () => form.mode.value;
+const val = (id) => $(id).value.trim();
+
+// Výchozí PUBLIC_URL podle režimu, dokud ho uživatel sám nezměnil.
+const URL_DEFAULT = { local: "http://localhost:3000", vpsc: "https://nahranekodu.cz" };
+let urlTouched = false;
+$("PUBLIC_URL").addEventListener("input", () => { urlTouched = true; });
+
+function applyMode() {
+  const vpsc = mode() === "vpsc";
+  document.querySelectorAll(".vpsc-only").forEach((e) => (e.hidden = !vpsc));
+  document.querySelectorAll(".local-only").forEach((e) => (e.hidden = vpsc));
+  $("download").hidden = vpsc;
+  $("form").querySelector(".db-fields").hidden = vpsc && $("db_from_wizard").checked;
+  if (!urlTouched) $("PUBLIC_URL").value = URL_DEFAULT[mode()];
+}
+
+// Hodnota do řádku KLÍČ=hodnota.
+// Lokálně (docker compose čte .env): hodnoty s mezerami a zvláštními znaky v uvozovkách.
+// VPS Centrum: bez uvozovek – zda je odstraňuje, není ověřené, hodnota pak sahá do konce řádku.
+function line(key, value) {
+  if (mode() === "local" && /[\s"'#$\\`<>]/.test(value)) {
+    return `${key}="${value.replace(/[\\"$`]/g, (c) => "\\" + c)}"`;
+  }
+  return `${key}=${value}`;
+}
+
+function build() {
+  const local = mode() === "local";
+  const lines = [];
+  const notes = [];
+  let pending = null; // nadpis sekce se vypíše až s první proměnnou
+  const add = (key, value = val(key)) => {
+    if (value === "") return;
+    if (pending) { if (lines.length) lines.push(""); lines.push(`# ${pending}`); pending = null; }
+    lines.push(line(key, value));
+  };
+  const section = (title) => { pending = title; };
+  const required = (key, label) => { if (!val(key)) notes.push({ warn: true, text: `Chybí ${label} (${key}).` }); };
+
+  if (!(mode() === "vpsc" && $("db_from_wizard").checked)) {
+    section("Databáze (MariaDB přes socket)");
+    add("DB_SOCKET");
+    add("DB_USER", local ? val("DB_USER") : val("DB_NAME"));
+    add("DB_PASSWORD");
+    add("DB_NAME");
+    required("DB_NAME", "název databáze");
+    if (local) required("DB_USER", "uživatel databáze");
+    if (!val("DB_PASSWORD")) notes.push({ warn: true, text: "DB_PASSWORD je prázdné – Bun pak zkusí heslo z jiných proměnných (např. PASSWORD)." });
+  }
+
+  section("Administrace");
+  add("ADMIN_USER");
+  add("ADMIN_PASSWORD");
+  add("SESSION_DAYS");
+  required("ADMIN_USER", "přihlašovací jméno");
+  required("ADMIN_PASSWORD", "heslo administrace");
+
+  section("Veřejný web");
+  add("PUBLIC_URL");
+  add("SITE_TITLE");
+  if (val("PUBLIC_URL") && !/^https?:\/\/[^\s/]+/.test(val("PUBLIC_URL")))
+    notes.push({ warn: true, text: "PUBLIC_URL má začínat http:// nebo https://." });
+
+  section("Kontrola vstupu a fronta e-mailů");
+  add("REVIZOR_PASSWORD");
+  add("FRONTA_PASSWORD");
+  required("REVIZOR_PASSWORD", "heslo revizora");
+  required("FRONTA_PASSWORD", "heslo k frontě");
+
+  section("E-maily");
+  add("MAIL_TRANSPORT");
+  if (val("MAIL_TRANSPORT") === "smtp") {
+    add("MAIL_FROM");
+    add("SMTP_HOST");
+    add("SMTP_SECURE");
+    add("SMTP_PORT");
+    add("SMTP_USER", val("SMTP_USER") || (val("MAIL_FROM").match(/<([^>]+)>/)?.[1] ?? val("MAIL_FROM")));
+    add("SMTP_PASSWORD");
+    add("MAIL_REPLY_TO");
+    add("MAIL_REDIRECT_TO");
+    required("MAIL_FROM", "odesílatel");
+    required("SMTP_HOST", "SMTP server");
+    required("SMTP_PASSWORD", "heslo schránky");
+  }
+  add("REMINDER_HOUR");
+
+  const all = lines.join("\n") + "\n";
+  if (!local) {
+    notes.unshift({ text: "Vlož do VPS Centra: aplikace → Env proměnné. VPS Centrum je zapíše do .env ve složce aplikace, odkud je čte i compose.yaml." });
+    if (/[ \t]#/.test(all)) notes.push({ warn: true, text: "Hodnota obsahuje „ #“ – v .env to může začít komentář. Raději # z hodnoty odstraň." });
+    if ($("db_from_wizard").checked) notes.push({ text: "DB_* nejsou ve výsledku: VPS Centrum je předá samo (DB_SOCKET, DB_HOST, DB_NAME, DB_USER, DB_PASSWORD)." });
+  } else {
+    notes.unshift({ text: "Ulož jako .env vedle compose.yaml (necommitovat) a spusť docker compose up -d --build." });
+  }
+  $("output").value = all;
+  $("notes").replaceChildren(...notes.map((n) => {
+    const li = document.createElement("li");
+    li.textContent = n.text;
+    if (n.warn) li.className = "warn";
+    return li;
+  }));
+}
+
+function status(text) {
+  $("status").textContent = text;
+  clearTimeout(status.t);
+  status.t = setTimeout(() => ($("status").textContent = ""), 2500);
+}
+
+form.addEventListener("input", build);
+form.addEventListener("change", () => { applyMode(); build(); });
+form.addEventListener("submit", (e) => e.preventDefault());
+$("MAIL_TRANSPORT").addEventListener("change", () => ($("smtp").hidden = val("MAIL_TRANSPORT") !== "smtp"));
+
+document.querySelectorAll("[data-gen]").forEach((b) =>
+  b.addEventListener("click", () => { $(b.dataset.gen).value = password(); build(); }));
+
+$("gen-all").addEventListener("click", () => {
+  document.querySelectorAll("[data-secret]").forEach((i) => (i.value = password()));
+  if (val("MAIL_TRANSPORT") === "smtp" && !val("SMTP_PASSWORD")) $("SMTP_PASSWORD").value = password();
+  build();
+  status("Hesla vygenerována.");
+});
+
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("output").value);
+    status("Zkopírováno do schránky.");
+  } catch {
+    $("output").select();
+    status("Kopírování se nepovedlo – text je označený, zkopíruj ho ručně (Ctrl+C).");
+  }
+});
+
+$("download").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([$("output").value], { type: "text/plain" }));
+  a.download = ".env";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+// Prohlížeč může po obnovení stránky vrátit staré hodnoty polí – výsledek podle nich přepočítat.
+window.addEventListener("pageshow", () => { $("smtp").hidden = val("MAIL_TRANSPORT") !== "smtp"; applyMode(); build(); });
+// Hesla rovnou vygenerovaná, ať je výsledek hned použitelný (prohlížeč může vrátit dřívější).
+document.querySelectorAll("[data-secret]").forEach((i) => { if (!i.value) i.value = password(); });
+applyMode();
+build();
+</script>
+</body>
+</html>
