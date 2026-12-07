@@ -176,33 +176,8 @@ async function migrateLocked(db: SQL) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `;
 
-  // Starší verze tabulky neměly některé sloupce. ADD COLUMN IF NOT EXISTS umí jen MariaDB,
+  // Doplnění schématu starších verzí. ADD COLUMN IF NOT EXISTS umí jen MariaDB,
   // proto se ptáme přes information_schema (funguje i v MySQL).
-  if (!(await hasColumn(db, "events", "has_time"))) {
-    await db`ALTER TABLE events ADD COLUMN has_time TINYINT(1) NOT NULL DEFAULT 1 AFTER starts_at`;
-  }
-  if (!(await hasColumn(db, "events", "is_public"))) {
-    // Stávající akce zůstanou neveřejné, dokud je majitel nezveřejní.
-    await db`ALTER TABLE events ADD COLUMN is_public TINYINT(1) NOT NULL DEFAULT 0 AFTER note`;
-  }
-  if (!(await hasColumn(db, "events", "slug"))) {
-    // Nejdřív jako NULL, aby šly dopočítat slugy existujících akcí, pak NOT NULL + UNIQUE.
-    await db`ALTER TABLE events ADD COLUMN slug VARCHAR(100) NULL AFTER title`;
-  }
-  const missing = await db`SELECT id, title FROM events WHERE slug IS NULL OR slug = '' ORDER BY id`;
-  for (const r of missing) {
-    await db`UPDATE events SET slug = ${await uniqueSlug(db, r.title, Number(r.id))} WHERE id = ${r.id}`;
-  }
-  const [slugCol] = await db`
-    SELECT IS_NULLABLE AS nullable FROM information_schema.COLUMNS
-    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'events' AND COLUMN_NAME = 'slug'
-  `;
-  if (slugCol?.nullable === "YES") {
-    await db`ALTER TABLE events MODIFY slug VARCHAR(100) NOT NULL`;
-  }
-  if (!(await hasIndex(db, "events", "events_slug"))) {
-    await db`ALTER TABLE events ADD UNIQUE KEY events_slug (slug)`;
-  }
   if (!(await columnType(db, "events", "status")).includes("'cancelled'")) {
     await db`ALTER TABLE events MODIFY status ENUM('planned', 'confirmed', 'done', 'cancelled') NOT NULL DEFAULT 'planned'`;
   }
@@ -325,12 +300,12 @@ export function slugify(title: string): string {
   return s || "akce";
 }
 
-/** Slug z názvu, který v tabulce ještě není (jinak přidá „-2“, „-3“…). `exceptId` = vlastní řádek. */
-async function uniqueSlug(db: SQL, title: string, exceptId = 0): Promise<string> {
+/** Slug z názvu, který v tabulce ještě není (jinak přidá „-2“, „-3“…). */
+async function uniqueSlug(db: SQL, title: string): Promise<string> {
   const base = slugify(title);
   // Slug obsahuje jen [a-z0-9-], takže v LIKE nehrozí zástupné znaky.
   const rows = await db`
-    SELECT slug FROM events WHERE (slug = ${base} OR slug LIKE ${`${base}-%`}) AND id <> ${exceptId}
+    SELECT slug FROM events WHERE slug = ${base} OR slug LIKE ${`${base}-%`}
   `;
   const taken = new Set(rows.map((r: any) => r.slug));
   if (!taken.has(base)) return base;
@@ -451,29 +426,6 @@ export async function deleteEvent(id: number): Promise<boolean> {
     `;
     const res = await tx`DELETE FROM events WHERE id = ${id}`;
     return res.affectedRows > 0;
-  });
-}
-
-/**
- * Import jedné akce (scripts/import-sqlite.ts). Akci se stejným názvem a začátkem
- * přeskočí, takže skript jde pustit opakovaně bez duplicit. Vrací true, když vložil.
- */
-export async function importEvent(e: EventInput, created_at: string | null): Promise<boolean> {
-  const { datetime, has_time } = toDb(e.starts_at);
-  return await sql.begin(async (tx) => {
-    const [{ n }] = await tx`
-      SELECT COUNT(*) AS n FROM events
-      WHERE title = ${e.title} AND starts_at = ${datetime} AND has_time = ${has_time}
-      FOR UPDATE
-    `;
-    if (Number(n) > 0) return false;
-    const slug = await uniqueSlug(tx, e.title);
-    await tx`
-      INSERT INTO events (title, slug, starts_at, has_time, place, capacity, status, note, is_public, created_at)
-      VALUES (${e.title}, ${slug}, ${datetime}, ${has_time}, ${e.place}, ${e.capacity}, ${e.status}, ${e.note},
-              ${e.is_public ? 1 : 0}, COALESCE(${created_at}, CURRENT_TIMESTAMP))
-    `;
-    return true;
   });
 }
 

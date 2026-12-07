@@ -2,3 +2,5 @@ data/
 node_modules/
 .env
 .env.staging
+.claude/
+skills-lock.json

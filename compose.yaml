@@ -6,16 +6,23 @@
 #   mail   fronta a odesílání e-mailů  → http://server:3003  (vlastní subdoména, např. fronta.nahranekodu.cz)
 #
 # Databáze v compose záměrně není: běží na hostiteli (zálohuje se spolu s ostatními
-# databázemi serveru). Kontejnery na ni vidí přes host.docker.internal.
-# Proměnné se berou z .env vedle tohoto souboru (vzor je v .env.example).
+# databázemi serveru). Kontejnery se k ní připojují přes unix socket hostitele (připojený
+# svazek), stejně jako Docker aplikace ve VPS Centru – TCP na localhost v kontejneru nefunguje.
+# Proměnné se berou z .env vedle tohoto souboru (vzor je v .env.example; ve VPS Centru
+# ho zapisuje okno „Env proměnné“).
+
+x-db: &db
+  DB_SOCKET: ${DB_SOCKET:-/var/run/mysqld/mysqld.sock}
+  DB_USER: ${DB_USER:?Nastav DB_USER v .env}
+  DB_PASSWORD: ${DB_PASSWORD:-}
+  DB_NAME: ${DB_NAME:?Nastav DB_NAME v .env}
 
 x-app: &app
   build: .
   image: moje-akce:latest
   restart: unless-stopped
-  extra_hosts:
-    # Na Linuxu tohle jméno samo neexistuje; host-gateway = IP hostitele z pohledu kontejneru.
-    - "host.docker.internal:host-gateway"
+  volumes:
+    - /var/run/mysqld:/var/run/mysqld
 
 services:
   admin:
@@ -24,8 +31,8 @@ services:
     ports:
       - "3001:3001"
     environment:
+      <<: *db
       PORT: 3001
-      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       ADMIN_USER: ${ADMIN_USER:?Nastav ADMIN_USER v .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Nastav ADMIN_PASSWORD v .env}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
@@ -38,8 +45,8 @@ services:
     ports:
       - "3000:3000"
     environment:
+      <<: *db
       PORT: 3000
-      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       SITE_TITLE: ${SITE_TITLE:-Akce}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
 
@@ -49,8 +56,8 @@ services:
     ports:
       - "3002:3002"
     environment:
+      <<: *db
       PORT: 3002
-      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       REVIZOR_PASSWORD: ${REVIZOR_PASSWORD:?Nastav REVIZOR_PASSWORD v .env}
 
   # Text e-mailů vzniká už při zařazení do fronty (web, admin), proto PUBLIC_URL a SITE_TITLE
@@ -61,8 +68,8 @@ services:
     ports:
       - "3003:3003"
     environment:
+      <<: *db
       PORT: 3003
-      DATABASE_URL: ${DATABASE_URL:?Nastav DATABASE_URL v .env}
       FRONTA_PASSWORD: ${FRONTA_PASSWORD:?Nastav FRONTA_PASSWORD v .env}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       SITE_TITLE: ${SITE_TITLE:-Akce}

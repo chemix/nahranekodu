@@ -40,7 +40,8 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
   HTML se skládá na serveru, CSS je vložené do stránky, žádný JavaScript – jeden request
   na stránku, formulář funguje i bez JS.
 - **Databáze není v compose.** Běží na hostiteli (hlavním serveru), kde se zálohuje spolu
-  s ostatními databázemi. Kontejnery na ni vidí přes `host.docker.internal`.
+  s ostatními databázemi. Kontejnery se k ní připojují přes unix socket hostitele
+  (`/var/run/mysqld` je připojený jako svazek), stejně jako Docker aplikace ve VPS Centru.
 
 ## Spuštění přes docker compose
 
@@ -51,7 +52,10 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
    ```
 
    ```sh
-   DATABASE_URL=mysql://kalendar:heslo@host.docker.internal:3306/kalendar
+   DB_SOCKET=/var/run/mysqld/mysqld.sock   # socket MariaDB hostitele (výchozí hodnota)
+   DB_USER=kalendar
+   DB_PASSWORD=heslo
+   DB_NAME=kalendar
    ADMIN_USER=admin
    ADMIN_PASSWORD=silne-heslo
    PUBLIC_URL=https://akce.example.cz     # adresa veřejného webu (pro odkazy z adminu)
@@ -74,10 +78,10 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
 
 Při prvním startu se schéma doplní samo (viz [Schéma](#schéma)), stávající data zůstanou.
 
-**Databáze na Linuxovém serveru:** `host.docker.internal` míří díky `extra_hosts: host-gateway`
-na hostitele. MariaDB ale musí poslouchat i na rozhraní Dockeru (ne jen `127.0.0.1`, viz
-`bind-address`) a uživatel DB musí mít povolený přístup ze sítě kontejnerů, např.
-`'kalendar'@'172.%'`. Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
+**Databáze:** připojení jde přes socket, takže MariaDB nemusí poslouchat na síti a uživateli
+DB stačí práva `@localhost`. TCP na `localhost` uvnitř kontejneru nefunguje (míří na kontejner,
+ne na hostitele) – když socket v kontejneru chybí, služba při startu vypíše
+`Socket … neexistuje a DB_HOST není nastavený`. Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
 (sub)doménu (např. `check.nahranekodu.cz` → 3002). Proxy má posílat `X-Forwarded-Proto: https`,
 aby cookie dostaly příznak `Secure`.
 
@@ -85,8 +89,8 @@ aby cookie dostaly příznak `Secure`.
 
 | Proměnná         | Služba     | Povinná | Výchozí                    | Popis |
 |------------------|------------|---------|----------------------------|-------|
-| `DATABASE_URL`   | všechny    | ano¹    | –                          | `mysql://uzivatel:heslo@host:3306/databaze` (i `mariadb://`) |
-| `DB_USER`, `DB_NAME`, `DB_SOCKET` / `DB_HOST`, `DB_PASSWORD`, `DB_PORT` | všechny | ano¹ | – | Alternativa k `DATABASE_URL`, předává ji VPS Centrum; socket má přednost, když v kontejneru existuje |
+| `DB_USER`, `DB_NAME`, `DB_SOCKET` / `DB_HOST`, `DB_PASSWORD`, `DB_PORT` | všechny | ano¹ | compose: `DB_SOCKET=/var/run/mysqld/mysqld.sock` | Připojení k DB (předává je i VPS Centrum); socket má přednost, když v kontejneru existuje, jinak TCP na `DB_HOST` |
+| `DATABASE_URL`   | všechny    | ano¹    | –                          | Jen bez Dockeru: `mysql://uzivatel:heslo@127.0.0.1:3306/databaze` (i `mariadb://`) |
 | `PORT`           | všechny    | ne      | admin `3001`, web `3000`, check `3002`, mail `3003` | Port HTTP serveru |
 | `NODE_ENV`       | všechny    | ne      | `production` v image       | Mimo `production` se admin stránky sestavují při každém načtení |
 | `ADMIN_USER`     | admin      | ano     | –                          | Přihlašovací jméno |
@@ -133,19 +137,18 @@ Vytváří a doplňuje ho `migrate()` v `src/db.ts` při startu každé služby.
 (sloupce a indexy se přidávají jen když chybí, kontrola přes `information_schema`) a data
 nemaže.
 
-- `events` – akce. Nově:
-  - `slug` (unikátní) – adresa veřejné stránky `/e/:slug`. Existujícím akcím se dopočítá
-    z názvu (`Webinář: Docker & Bun!` → `webinar-docker-bun`, při shodě `-2`, `-3`…).
+- `events` – akce: `title`, `slug`, `starts_at` + `has_time` (0 = celodenní), `place`,
+  `capacity`, `status` (`planned | confirmed | done | cancelled`), `note` (interní), `is_public`.
+  - `slug` (unikátní) – adresa veřejné stránky `/e/:slug`, vzniká z názvu při založení
+    (`Webinář: Docker & Bun!` → `webinar-docker-bun`, při shodě `-2`, `-3`…).
     Při přejmenování akce se nemění, takže rozeslané odkazy fungují dál.
-  - `is_public` – akce je na veřejném webu a jde se na ni registrovat. Stávající akce
-    jsou po migraci neveřejné, zveřejníš je v administraci.
+  - `is_public` – akce je na veřejném webu a jde se na ni registrovat; nová akce je neveřejná.
 - `registrations` – `id, event_id, name, email, code, checked_in_at, created_at`,
   `UNIQUE(event_id, email)`, `UNIQUE(event_id, code)`, smazáním akce zmizí i její registrace
-  (`ON DELETE CASCADE`). `code` je náhodný 6místný kód pro vstup (stávajícím registracím
-  se při migraci dopočítá), `checked_in_at` čas potvrzení příchodu.
+  (`ON DELETE CASCADE`). `code` je náhodný 6místný kód pro vstup, `checked_in_at` čas
+  potvrzení příchodu.
 - `sessions` – přihlášení; `role` = `admin` (administrace), `revizor` (kontrola vstupu)
   nebo `fronta` (přehled fronty e-mailů).
-- `events.status` má navíc `cancelled` (zrušená akce).
 - `emails` – fronta e-mailů (outbox), viz [Fronta e-mailů](#fronta-e-mailů). Smazáním akce
   nebo registrace historie e-mailů nezmizí (`ON DELETE SET NULL`).
 
@@ -292,7 +295,7 @@ curl -b jar.txt -X PATCH localhost:3001/api/events/1 -d '{"is_public":false}'
 
 ```
 compose.yaml              služby admin, web, check, mail (jeden image), DB je externí
-compose.staging.yaml      lokální staging na *.lithium.klab.cz (DB přes socket)
+compose.staging.yaml      lokální staging, porty 3101–3104 (DB přes socket)
 Dockerfile                image pro všechny služby (výchozí CMD = admin)
 .env.example              vzor proměnných pro compose
 src/db.ts                 sdílený přístup k DB, schéma a migrace
@@ -306,19 +309,8 @@ src/time.ts               místní čas (Europe/Prague) a převody z/do UTC
 src/html.ts               sdílené serverové HTML (escapování, stránka) pro web, revizora a frontu
 public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
-scripts/import-sqlite.ts  jednorázový import ze staré SQLite DB
 tests/integration.test.ts integrační test všech služeb (bun test)
 bin/deploy                kontroly, testy a push na origin
-```
-
-## Import ze SQLite
-
-Starší verze ukládala akce do `data/events.db`. Skript je přenese do MySQL (SQLite otevírá jen
-pro čtení, existující akce přeskočí, slug dopočítá, akce budou neveřejné):
-
-```sh
-bun run scripts/import-sqlite.ts --dry-run
-bun run scripts/import-sqlite.ts [cesta/k/events.db]
 ```
 
 ## Testy a nasazení
@@ -356,34 +348,64 @@ mysqldump -u kalendar -p kalendar > moje-akce.sql
 mysql -u kalendar -p kalendar < moje-akce.sql
 ```
 
-## Lokální staging (lithium.klab.cz)
+## Lokální staging
 
-Náhled na vývojovém stroji, samostatný compose projekt `nahranekodu-staging`:
+Náhled na vývojovém stroji, samostatný compose projekt `nahranekodu-staging` vedle
+produkčního `compose.yaml`:
 
 ```sh
-cp .env.staging.example .env.staging   # vyplň hesla; soubor se necommituje
+cp .env.staging.example .env.staging   # vyplň DB a hesla; soubor se necommituje
 docker compose -f compose.staging.yaml up -d --build
 docker compose -f compose.staging.yaml logs -f
 ```
 
-| Služba | Adresa | Port (jen 127.0.0.1) |
+| Služba | Port (jen 127.0.0.1) | Adresa za reverzní proxy (příklad) |
 |---|---|---|
-| web   | https://front-nahranekodu.lithium.klab.cz | 3101 |
-| admin | https://admin-nahranekodu.lithium.klab.cz | 3102 |
-| check | https://check-nahranekodu.lithium.klab.cz | 3103 |
-| mail  | https://fronta-nahranekodu.lithium.klab.cz | 3104 |
+| web   | 3101 | http://nahranekodu.localhost |
+| admin | 3102 | http://admin.nahranekodu.localhost |
+| check | 3103 | http://check.nahranekodu.localhost |
+| mail  | 3104 | http://fronta.nahranekodu.localhost |
 
-- HTTPS a subdomény řeší nginx hostitele: `/etc/nginx/sites-available/nahranekodu-staging.conf`.
+- Bez proxy stačí otevřít přímo `http://localhost:3101` atd.
+- Jména `*.localhost` prohlížeče překládají samy na `127.0.0.1`, není třeba upravovat DNS ani
+  `/etc/hosts`. Proxy (např. nginx) jen podle `Host` přeposílá na port a posílá
+  `X-Forwarded-Proto` (za HTTPS pak cookie dostanou `Secure`):
+
+  ```nginx
+  server {
+      listen 80;
+      server_name admin.nahranekodu.localhost;
+      location / {
+          proxy_pass http://127.0.0.1:3102;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
+  }
+  ```
+
+  Pro web (3101), check (3103) a frontu (3104) stejně, jen s jiným `server_name` a portem.
 - Fronta běží nasucho (`MAIL_TRANSPORT=log` v `.env.staging`), nic se neodesílá.
-- DB: MariaDB hostitele přes socket (`/run/mysqld` je připojený do kontejnerů), uživatel
-  `nahranekodu` (jen `@localhost`), databáze `nahranekodu_dev`. Uživatel smí zakládat další
-  databáze `nahranekodu_*` – pro jiný test stačí změnit `DB_NAME` v `.env.staging`.
+- DB: MariaDB hostitele přes socket (`/run/mysqld` je připojený do kontejnerů), takže uživateli
+  stačí práva `@localhost`, např. `nahranekodu` s právy na `nahranekodu_*` a databází
+  `nahranekodu_dev`. Pro jiný test stačí změnit `DB_NAME` v `.env.staging`.
 
-## Provoz jako Docker aplikace ve VPS Centru (bez compose)
+## Provoz jako Docker aplikace ve VPS Centru
 
-VPS Centrum (Váš Hosting) spouští `Dockerfile` jako jednu aplikaci a připojení k DB předává
-v `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_SOCKET` (heslo případně doplň do `DB_PASSWORD`).
-Výchozí `CMD` image spouští administraci, takže dosavadní nasazení funguje beze změny
+Podle [nápovědy](https://www.vas-hosting.cz/napoveda/docker-aplikace-ve-vps-centru) se aplikace
+k MariaDB připojuje **přes socket**: když v průvodci (krok Prostředí) vybereš databázi a zadáš
+heslo, VPS Centrum předá `DB_SOCKET=/var/run/mysqld/mysqld.sock`, `DB_HOST=localhost`,
+`DB_USER` = `DB_NAME` = název databáze a `DB_PASSWORD`. Aplikace použije socket (`DB_HOST`
+se uplatní jen, když socket chybí, a v kontejneru by skončil „Connection refused“).
+U existující aplikace jdou tyto řádky doplnit ručně v okně „Env proměnné“ – VPS Centrum je
+zapisuje do `.env` ve složce aplikace, odkud je čte i `compose.yaml`.
+
+**Docker Compose** (zip s `compose.yaml` a kódem, protože služby mají `build`): běží všechny
+čtyři služby, každý port se na (sub)doménu mapuje tlačítkem „Mapovat“ v tabulce Služby.
+`compose.yaml` připojuje `/var/run/mysqld` z hostitele sám (jestli ho VPS Centrum u compose
+připojuje i bez toho, jsem neověřoval).
+
+**Jen `Dockerfile`:**
+Výchozí `CMD` image spouští administraci
 (nastav `ADMIN_USER`, `ADMIN_PASSWORD`, `PUBLIC_URL`; `PORT` nastavuje platforma).
 Veřejný web, kontrola vstupu a fronta e-mailů jsou další aplikace ze stejného kódu s příkazem
 `bun src/web.ts`, `bun src/revizor.ts`, resp. `bun src/mailer.ts`

@@ -1,13 +1,13 @@
-# Lokální náhledový staging (lithium.klab.cz) – samostatný compose projekt vedle produkčního compose.yaml.
+# Lokální náhledový staging – samostatný compose projekt vedle produkčního compose.yaml.
 #
 #   docker compose -f compose.staging.yaml up -d --build
 #
-#   web    front-nahranekodu.lithium.klab.cz  → 127.0.0.1:3101
-#   admin  admin-nahranekodu.lithium.klab.cz  → 127.0.0.1:3102
-#   check  check-nahranekodu.lithium.klab.cz  → 127.0.0.1:3103
-#   mail   fronta-nahranekodu.lithium.klab.cz → 127.0.0.1:3104  (MAIL_TRANSPORT=log: nic neodesílá)
+#   web    nahranekodu.localhost         → 127.0.0.1:3101
+#   admin  admin.nahranekodu.localhost   → 127.0.0.1:3102
+#   check  check.nahranekodu.localhost   → 127.0.0.1:3103
+#   mail   fronta.nahranekodu.localhost  → 127.0.0.1:3104  (MAIL_TRANSPORT=log: nic neodesílá)
 #
-# Porty jsou jen na loopbacku, ven je publikuje nginx hostitele (HTTPS, X-Forwarded-Proto).
+# Porty jsou jen na loopbacku; adresy výše jsou příklad za reverzní proxy (viz README).
 # Databáze běží na hostiteli. Kontejnery se připojují přes jeho socket (připojený svazek),
 # protože uživatel nahranekodu má práva jen jako @localhost – stejně jako na produkci ve VPS Centru.
 # Proměnné jsou v .env.staging (vzor .env.staging.example, necommitovat).
