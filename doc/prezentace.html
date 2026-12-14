@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moje akce – jak funguje a jak ji nasadit na VPSC3</title>
+<!-- Prezentace k videu. Jeden soubor bez závislostí, funguje offline.
+     Ovládání: ← → / mezerník / PageUp PageDown, Home End, F = celá obrazovka,
+     číslo snímku je v adrese (#5). Tisk do PDF: snímek na stránku (16:9). -->
+<style>
+:root {
+  --bg: #111317;
+  --surface: #1a1d22;
+  --surface-2: #22262c;
+  --text: #eceae4;
+  --muted: #9aa0a6;
+  --border: #30353c;
+  --accent: #6b9cf0;
+  --web: #6b9cf0;
+  --admin: #b794f6;
+  --check: #4ade80;
+  --mail: #f5a35c;
+  --db: #e8d36a;
+  --danger: #f08a5d;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0b0c0f; color: var(--text); font-family: var(--sans); }
+body { overflow: hidden; }
+
+/* Snímek má pevných 1600×900 a celý se škáluje do okna. */
+.deck { position: fixed; inset: 0; display: grid; place-items: center; }
+.slide {
+  position: absolute; width: 1600px; height: 900px;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%) scale(var(--scale, 1));
+  background: var(--bg);
+  padding: 80px 96px 72px;
+  display: none; flex-direction: column;
+  overflow: hidden;
+}
+.slide.active { display: flex; }
+.slide::after { /* číslo snímku */
+  content: attr(data-n);
+  position: absolute; right: 48px; bottom: 32px;
+  font: 500 20px/1 var(--mono); color: var(--muted);
+}
+.slide .brand {
+  position: absolute; left: 96px; bottom: 32px;
+  font: 500 20px/1 var(--sans); color: var(--muted); letter-spacing: .02em;
+}
+
+.kicker { font: 600 22px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 20px; }
+h1 { font-size: 92px; line-height: 1.02; margin: 0; letter-spacing: -.02em; font-weight: 800; }
+h2 { font-size: 60px; line-height: 1.08; margin: 0 0 40px; letter-spacing: -.015em; font-weight: 750; }
+h3 { font-size: 30px; margin: 0 0 12px; font-weight: 700; }
+p, li { font-size: 30px; line-height: 1.4; }
+p { margin: 0 0 20px; }
+.lead { font-size: 36px; color: var(--muted); max-width: 1200px; line-height: 1.35; }
+.muted { color: var(--muted); }
+ul { margin: 0; padding-left: 1.1em; }
+li { margin: 0 0 14px; }
+li::marker { color: var(--muted); }
+code, .code { font-family: var(--mono); font-size: .86em; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .08em .35em; }
+pre {
+  margin: 0; font: 500 25px/1.5 var(--mono);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 26px 32px; white-space: pre; overflow: hidden;
+}
+pre .c { color: var(--muted); }
+pre .k { color: var(--accent); }
+pre .v { color: var(--check); }
+pre .w { color: var(--mail); }
+
+.grid { display: grid; gap: 28px; flex: 1; min-height: 0; align-items: start; align-content: start; }
+.g2 { grid-template-columns: 1fr 1fr; }
+.g3 { grid-template-columns: repeat(3, 1fr); }
+.g4 { grid-template-columns: repeat(4, 1fr); }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  padding: 30px 32px; border-top: 6px solid var(--c, var(--border));
+}
+.card p, .card li { font-size: 26px; }
+.card h3 { color: var(--c, var(--text)); }
+.tag { display: inline-block; font: 600 20px/1 var(--mono); padding: 8px 12px; border-radius: 8px; background: var(--surface-2); color: var(--c, var(--muted)); margin: 0 8px 8px 0; }
+
+.web   { --c: var(--web); }
+.admin { --c: var(--admin); }
+.check { --c: var(--check); }
+.mail  { --c: var(--mail); }
+.db    { --c: var(--db); }
+.warn  { --c: var(--danger); }
+
+/* Tabulky proměnných */
+table { border-collapse: collapse; width: 100%; font-size: 25px; }
+th { text-align: left; font: 600 19px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 16px 14px 0; border-bottom: 1px solid var(--border); }
+td { padding: 13px 16px 13px 0; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.3; }
+td:first-child { font-family: var(--mono); font-size: 23px; white-space: nowrap; color: var(--c, var(--text)); }
+.req { font: 600 17px/1 var(--mono); color: var(--danger); margin-left: 8px; vertical-align: 3px; }
+
+/* Číslované kroky */
+.steps { list-style: none; padding: 0; counter-reset: s; display: grid; gap: 18px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 64px 1fr; align-items: baseline; margin: 0; font-size: 30px; }
+.steps li::before { content: counter(s); font: 700 30px/1 var(--mono); color: var(--accent); }
+.steps li small { display: block; color: var(--muted); font-size: 24px; margin-top: 4px; }
+
+/* Úvodní a závěrečný snímek */
+.cover { justify-content: center; background:
+  radial-gradient(900px 500px at 85% 15%, rgba(107,156,240,.18), transparent 60%),
+  radial-gradient(700px 500px at 10% 100%, rgba(183,148,246,.14), transparent 60%), var(--bg); }
+.cover .lead { margin-top: 32px; }
+.chips { display: flex; gap: 14px; margin-top: 56px; flex-wrap: wrap; }
+.chip { font: 600 24px/1 var(--mono); padding: 14px 20px; border-radius: 12px; border: 2px solid var(--c); color: var(--c); }
+
+.section { justify-content: center; }
+.section h1 { font-size: 110px; }
+.section .num { font: 700 30px/1 var(--mono); color: var(--accent); margin-bottom: 24px; }
+
+.callout { background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--c, var(--accent)); border-radius: 12px; padding: 22px 28px; font-size: 27px; line-height: 1.4; margin-top: auto; }
+.callout b { color: var(--c, var(--accent)); }
+
+svg text { font-family: var(--sans); }
+
+/* Ovládání a průběh */
+.progress { position: fixed; left: 0; bottom: 0; height: 4px; background: var(--accent); transition: width .2s; z-index: 2; }
+.hint { position: fixed; right: 16px; top: 12px; font: 13px var(--sans); color: #666; z-index: 2; transition: opacity .6s; }
+.hide-ui .hint, .hide-ui .progress { opacity: 0; }
+
+@media print {
+  @page { size: 1600px 900px; margin: 0; }
+  html, body { overflow: visible; height: auto; background: var(--bg); }
+  .deck { position: static; display: block; }
+  .slide { display: flex !important; position: relative; left: 0; top: 0; transform: none; page-break-after: always; break-after: page; }
+  .progress, .hint { display: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<div class="deck">
+
+<!-- 1 -->
+<section class="slide cover">
+  <p class="kicker">Bun · MariaDB · Docker Compose · VPSC3</p>
+  <h1>Moje akce</h1>
+  <p class="lead">Registrace na akce od založení po kontrolu u vchodu. Jak aplikace funguje a jak ji krok za krokem zprovoznit ve VPS Centru u Váš Hostingu.</p>
+  <div class="chips">
+    <span class="chip web">web</span>
+    <span class="chip admin">admin</span>
+    <span class="chip check">check</span>
+    <span class="chip mail">mail</span>
+    <span class="chip db">MariaDB</span>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <p class="kicker">O co jde</p>
+  <h2>Čtyři role, čtyři obrazovky</h2>
+  <div class="grid g4">
+    <div class="card admin"><h3>Organizátor</h3><p>Zakládá akce, hlídá obsazenost, zveřejňuje, exportuje registrace do CSV.</p></div>
+    <div class="card web"><h3>Návštěvník</h3><p>Najde akci na webu, vyplní jméno a e-mail a dostane 6místný kód pro vstup.</p></div>
+    <div class="card check"><h3>Revizor</h3><p>U vchodu na mobilu zadá kód a potvrdí příchod. Jedním klikem jde vrátit.</p></div>
+    <div class="card mail"><h3>Fronta e-mailů</h3><p>Potvrzení, zrušení akce a připomínky den předem. Vidíš, co a kdy odešlo.</p></div>
+  </div>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <p class="kicker">Architektura</p>
+  <h2>Jeden image, čtyři služby, jedna databáze</h2>
+  <svg viewBox="0 0 1408 560" width="1408" height="560" aria-label="Schéma: čtyři služby sdílí jednu databázi, mail posílá přes SMTP">
+    <defs>
+      <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b616b"/></marker>
+    </defs>
+    <g font-size="24" fill="#9aa0a6">
+      <text x="0" y="62">návštěvník</text>
+      <text x="0" y="192">organizátor</text>
+      <text x="0" y="322">revizor</text>
+      <text x="0" y="452">organizátor</text>
+    </g>
+    <g stroke="#5b616b" stroke-width="2.5" fill="none" marker-end="url(#ar)">
+      <path d="M150,54 H232"/><path d="M150,184 H232"/><path d="M150,314 H232"/><path d="M150,444 H232"/>
+    </g>
+    <g>
+      <rect x="240" y="14" width="460" height="92" rx="14" fill="#1a1d22" stroke="#6b9cf0" stroke-width="2.5"/>
+      <text x="268" y="54" font-size="30" font-weight="700" fill="#6b9cf0">web <tspan fill="#9aa0a6" font-weight="500" font-size="24">:3000</tspan></text>
+      <text x="268" y="88" font-size="22" fill="#9aa0a6">akce.domena.cz · bez přihlášení</text>
+
+      <rect x="240" y="144" width="460" height="92" rx="14" fill="#1a1d22" stroke="#b794f6" stroke-width="2.5"/>
+      <text x="268" y="184" font-size="30" font-weight="700" fill="#b794f6">admin <tspan fill="#9aa0a6" font-weight="500" font-size="24">:3001</tspan></text>
+      <text x="268" y="218" font-size="22" fill="#9aa0a6">admin.domena.cz · jméno + heslo</text>
+
+      <rect x="240" y="274" width="460" height="92" rx="14" fill="#1a1d22" stroke="#4ade80" stroke-width="2.5"/>
+      <text x="268" y="314" font-size="30" font-weight="700" fill="#4ade80">check <tspan fill="#9aa0a6" font-weight="500" font-size="24">:3002</tspan></text>
+      <text x="268" y="348" font-size="22" fill="#9aa0a6">check.domena.cz · heslo revizora</text>
+
+      <rect x="240" y="404" width="460" height="92" rx="14" fill="#1a1d22" stroke="#f5a35c" stroke-width="2.5"/>
+      <text x="268" y="444" font-size="30" font-weight="700" fill="#f5a35c">mail <tspan fill="#9aa0a6" font-weight="500" font-size="24">:3003</tspan></text>
+      <text x="268" y="478" font-size="22" fill="#9aa0a6">mail.domena.cz · fronta + odesílání</text>
+    </g>
+    <g stroke="#5b616b" stroke-width="2.5" fill="none">
+      <path d="M700,60 H780 V255"/><path d="M700,190 H780"/><path d="M700,320 H780"/><path d="M700,450 H780 V255"/>
+      <path d="M780,255 H862" marker-end="url(#ar)"/>
+    </g>
+    <rect x="870" y="160" width="340" height="190" rx="16" fill="#1a1d22" stroke="#e8d36a" stroke-width="2.5"/>
+    <text x="898" y="208" font-size="30" font-weight="700" fill="#e8d36a">MariaDB</text>
+    <text x="898" y="244" font-size="22" fill="#9aa0a6">na serveru, mimo Docker</text>
+    <text x="898" y="278" font-size="22" fill="#9aa0a6">přes unix socket</text>
+    <text x="898" y="312" font-size="22" fill="#9aa0a6">tabulka emails = fronta</text>
+    <path d="M700,470 H1040 V510 H1080" stroke="#f5a35c" stroke-width="2.5" stroke-dasharray="8 7" fill="none" marker-end="url(#ar)"/>
+    <rect x="1088" y="470" width="240" height="80" rx="14" fill="#1a1d22" stroke="#5b616b" stroke-width="2"/>
+    <text x="1116" y="518" font-size="26" font-weight="700" fill="#eceae4">SMTP</text>
+    <text x="1196" y="518" font-size="22" fill="#9aa0a6">:465 TLS</text>
+  </svg>
+  <span class="brand">Služby se liší jen příkazem: bun src/web.ts · admin.ts · revizor.ts · mailer.ts</span>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <p class="kicker">Technologie</p>
+  <h2>Záměrně málo věcí</h2>
+  <div class="grid g2">
+    <ul>
+      <li><b>Bun</b> – server, build frontendu, SQL klient, testy</li>
+      <li><b>Žádné npm závislosti</b> – jen Bun a prohlížeč</li>
+      <li><b>Vanilla JS</b> v administraci, web a revizor bez JavaScriptu</li>
+      <li><b>MariaDB / MySQL</b> – jediné místo, kde jsou data</li>
+    </ul>
+    <ul>
+      <li><b>Vlastní SMTP klient</b> (TLS, STARTTLS, UTF-8)</li>
+      <li><b>Fronta e-mailů v databázi</b> – žádný RabbitMQ</li>
+      <li><b>Schéma se vytvoří samo</b> při startu (<code>migrate()</code>)</li>
+      <li><b>Kontejner nic neukládá</b> – zálohuje se jen databáze</li>
+    </ul>
+  </div>
+  <div class="callout"><b>Pro video:</b> do databáze se nic ručně nenahrává. Stačí ji založit, tabulky vytvoří aplikace při prvním startu.</div>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <p class="kicker">Jak to jde za sebou</p>
+  <h2>Cesta jedné registrace</h2>
+  <ol class="steps">
+    <li><span><span class="tag admin">admin</span> Organizátor založí akci a zaškrtne <b>Veřejná</b><small>nová akce je vždy neveřejná, adresa /e/nazev-akce se už nemění</small></span></li>
+    <li><span><span class="tag web">web</span> Návštěvník se registruje a uvidí <b>6místný kód</b><small>kapacitu hlídá zámek v databázi, ani souběžné registrace ji nepřekročí</small></span></li>
+    <li><span><span class="tag mail">mail</span> Ve stejné transakci vznikne <b>potvrzovací e-mail</b> ve frontě<small>buď obojí, nebo nic – žádný ztracený ani zdvojený e-mail</small></span></li>
+    <li><span><span class="tag mail">mail</span> Den před akcí od 9:00 odejde <b>připomínka</b> s kódem</span></li>
+    <li><span><span class="tag check">check</span> U vchodu revizor zadá kód a <b>potvrdí příchod</b><small>organizátor v adminu vidí, kdo dorazil</small></span></li>
+  </ol>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 6 -->
+<section class="slide section">
+  <h1>Nasazení<br>na VPSC3</h1>
+  <p class="lead" style="margin-top:32px">Jedna Docker Compose aplikace ve VPS Centru, čtyři subdomény, jedna databáze.</p>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <p class="kicker">Přehled</p>
+  <h2>Sedm kroků</h2>
+  <ol class="steps">
+    <li><span>Založit databázi <small>prázdnou, tabulky vytvoří aplikace</small></span></li>
+    <li><span>Vytvořit Docker aplikaci ze zipu nebo z Gitu <small>celý projekt = jedna aplikace, ne čtyři</small></span></li>
+    <li><span>Připojit k aplikaci databázi</span></li>
+    <li><span>Vyplnit env proměnné</span></li>
+    <li><span>Namapovat čtyři porty na subdomény</span></li>
+    <li><span>Otestovat celý tok</span></li>
+    <li><span>Zapnout odesílání e-mailů</span></li>
+  </ol>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <p class="kicker">Krok 4</p>
+  <h2>Env proměnné</h2>
+  <div class="grid g2">
+    <pre><span class="k">ADMIN_USER</span>=admin
+<span class="k">ADMIN_PASSWORD</span>=…
+<span class="k">REVIZOR_PASSWORD</span>=…
+<span class="k">FRONTA_PASSWORD</span>=…
+
+<span class="k">PUBLIC_URL</span>=https://akce.domena.cz
+<span class="k">SITE_TITLE</span>=Moje akce
+
+<span class="k">MAIL_TRANSPORT</span>=<span class="v">log</span>   <span class="c"># zatím test</span></pre>
+    <ul>
+      <li>Hesla vygeneruje <code>chemix.github.io/nahranekodu</code> – běží jen v prohlížeči</li>
+      <li><code>PUBLIC_URL</code> = finální https adresa webu, jde do e-mailů</li>
+      <li><b>Nenastavuj</b> <code>PORT</code> ani <code>COMPOSE_FILE</code></li>
+      <li>Každá změna proměnných kontejnery znovu vytvoří</li>
+    </ul>
+  </div>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <p class="kicker">Krok 5</p>
+  <h2>Porty na subdomény</h2>
+  <table>
+    <tr><th>Služba : port</th><th>Subdoména</th><th>Kdo ji používá</th></tr>
+    <tr class="web"><td>web : 3000</td><td><code>akce.domena.cz</code></td><td>návštěvníci</td></tr>
+    <tr class="admin"><td>admin : 3001</td><td><code>admin.domena.cz</code></td><td>organizátor</td></tr>
+    <tr class="check"><td>check : 3002</td><td><code>check.domena.cz</code></td><td>revizor u vchodu</td></tr>
+    <tr class="mail"><td>mail : 3003</td><td><code>mail.domena.cz</code></td><td>organizátor (fronta)</td></tr>
+  </table>
+  <ul style="margin-top:36px">
+    <li>Tabulka Služby → <b>Mapovat</b>; jde jen u služby, která běží</li>
+    <li>Subdoménu, na které už je web, je potřeba výslovně nahradit</li>
+    <li>Certifikát musí pokrýt všechny čtyři – wildcard <code>*.domena.cz</code> stačí</li>
+  </ul>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 10 -->
+<section class="slide mail">
+  <p class="kicker" style="color:var(--mail)">Krok 7</p>
+  <h2>E-maily v ostrém provozu</h2>
+  <div class="grid g2">
+    <pre><span class="k">MAIL_TRANSPORT</span>=<span class="w">smtp</span>
+<span class="k">MAIL_FROM</span>="Moje akce &lt;dopis@domena.cz&gt;"
+<span class="k">SMTP_HOST</span>=tar13.vas-server.cz
+<span class="k">SMTP_PORT</span>=465
+<span class="k">SMTP_SECURE</span>=tls
+<span class="k">SMTP_USER</span>=dopis@domena.cz
+<span class="k">SMTP_PASSWORD</span>=…
+<span class="k">MAIL_REDIRECT_TO</span>=ja@domena.cz <span class="c"># test</span></pre>
+    <ol class="steps">
+      <li><span>Ve VPS Centru založ schránku</span></li>
+      <li><span>Doplň proměnné <b>najednou</b> <small>uživatel bez hesla = služba mail hned skončí</small></span></li>
+      <li><span>Zkušební registrace → ve frontě „odesláno“</span></li>
+      <li><span>Ověř SPF a DKIM domény <small>jinak e-maily skončí ve spamu</small></span></li>
+      <li><span>Smaž <code>MAIL_REDIRECT_TO</code></span></li>
+    </ol>
+  </div>
+  <span class="brand">Moje akce</span>
+</section>
+
+<!-- 11 -->
+<section class="slide cover">
+  <p class="kicker">Díky</p>
+  <h1>Hotovo.</h1>
+  <p class="lead">Čtyři subdomény, jedna databáze, e-maily v ostrém provozu.</p>
+</section>
+
+
+</div>
+<div class="progress"></div>
+<div class="hint">← → listování · F celá obrazovka</div>
+
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('.slide')];
+  const progress = document.querySelector('.progress');
+  slides.forEach((s, i) => s.dataset.n = `${i + 1} / ${slides.length}`);
+  // Úvodní a oddělovací snímky číslo nepotřebují.
+  slides.forEach(s => { if (s.classList.contains('cover') || s.classList.contains('section')) s.dataset.n = ''; });
+
+  let cur = 0;
+  const fromHash = () => Math.min(Math.max(parseInt(location.hash.slice(1), 10) - 1 || 0, 0), slides.length - 1);
+  function show(i) {
+    cur = Math.min(Math.max(i, 0), slides.length - 1);
+    slides.forEach((s, j) => s.classList.toggle('active', j === cur));
+    progress.style.width = `${((cur + 1) / slides.length) * 100}%`;
+    if (location.hash !== `#${cur + 1}`) history.replaceState(null, '', `#${cur + 1}`);
+  }
+  function fit() {
+    const scale = Math.min(innerWidth / 1600, innerHeight / 900);
+    document.documentElement.style.setProperty('--scale', scale);
+  }
+  addEventListener('resize', fit);
+  addEventListener('hashchange', () => show(fromHash()));
+  addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k)) { e.preventDefault(); show(cur + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); show(cur - 1); }
+    else if (k === 'Home') show(0);
+    else if (k === 'End') show(slides.length - 1);
+    else if (k === 'f' || k === 'F') {
+      document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+    }
+  });
+  addEventListener('click', e => {
+    if (e.target.closest('a')) return;
+    show(cur + (e.clientX > innerWidth / 3 ? 1 : -1));
+  });
+  // Nápověda a lišta po chvíli zmizí, ať nejsou ve videu.
+  let t; const idle = () => { document.body.classList.remove('hide-ui'); clearTimeout(t); t = setTimeout(() => document.body.classList.add('hide-ui'), 2500); };
+  addEventListener('mousemove', idle); addEventListener('keydown', idle); idle();
+  fit(); show(fromHash());
+})();
+</script>
+</body>
+</html>

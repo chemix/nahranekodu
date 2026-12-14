@@ -341,6 +341,7 @@ public/web.css            styly veřejného webu a kontroly vstupu (vkládají s
 tests/integration.test.ts integrační test všech služeb (bun test)
 bin/deploy                kontroly, testy a push na origin
 bin/package_build         zip pro nahrání do VPS Centra (moje-akce.zip)
+doc/prezentace.html       prezentace k videu: jak aplikace funguje a jak ji nasadit (←/→, F)
 bin/github                publikace na GitHub (main, gh-pages, tagy v*)
 ```
 
