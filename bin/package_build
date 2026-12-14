@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Zabalí aplikaci do zipu pro nahrání do VPS Centra (Docker aplikace → ze ZIP souboru).
+#
+#   bin/package_build            vytvoří moje-akce.zip v hlavní složce projektu
+#   bin/package_build cesta.zip  jiný název / umístění výstupu
+#
+# Do zipu jde jen to, co potřebuje build image: Dockerfile, .dockerignore, compose.yaml,
+# src/ a public/ – a z nich jen soubory, které git zná (nic náhodného ze složky).
+# Nikdy .env, data/, testy ani compose.local.yaml (svazek mimo složku aplikace by
+# VPS Centrum odmítlo). Hesla patří do okna „Env proměnné“, ne do zipu.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+OUT="${1:-moje-akce.zip}"
+MAX_BYTES=$((50 * 1024 * 1024))   # limit nahrávání do VPS Centra
+PATHS=(Dockerfile .dockerignore compose.yaml src public)
+
+case "${OUT}" in -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+
+bold=$'\e[1m'; red=$'\e[31m'; green=$'\e[32m'; yellow=$'\e[33m'; reset=$'\e[0m'
+[[ -t 1 ]] || { bold=; red=; green=; yellow=; reset=; }
+ok()   { printf '  %s✓%s %s\n' "$green" "$reset" "$*"; }
+warn() { printf '  %s!%s %s\n' "$yellow" "$reset" "$*"; }
+die()  { printf '  %s✗ %s%s\n' "$red" "$*" "$reset" >&2; exit 1; }
+
+command -v zip >/dev/null || die "Chybí příkaz zip (např. apt install zip)."
+command -v git >/dev/null || die "Chybí git."
+
+printf '%s▶ Balím %s%s\n' "$bold" "$OUT" "$reset"
+
+# compose.yaml nesmí připojovat nic mimo složku aplikace – VPS Centrum by aplikaci nevytvořilo.
+if grep -nE '^\s*-\s*/' compose.yaml; then
+  die "compose.yaml připojuje cestu hostitele (výše) – VPS Centrum to odmítne. Patří do compose.local.yaml."
+fi
+
+# Stav gitu: balí se pracovní strom, takže upozorni na necommitnuté změny a nové soubory.
+if [[ -n "$(git status --porcelain -- "${PATHS[@]}")" ]]; then
+  warn "Necommitnuté změny v balených souborech – zip obsahuje pracovní verzi:"
+  git status --short -- "${PATHS[@]}" | sed 's/^/      /'
+  untracked=$(git ls-files --others --exclude-standard -- "${PATHS[@]}")
+  [[ -z "$untracked" ]] || warn "Nové soubory, které git nezná, v zipu NEBUDOU (nejdřív git add)."
+fi
+
+mapfile -d '' FILES < <(git ls-files -z -- "${PATHS[@]}")
+# Smazané, ale ještě necommitnuté soubory přeskoč.
+EXISTING=()
+for f in "${FILES[@]}"; do [[ -e "$f" ]] && EXISTING+=("$f"); done
+(( ${#EXISTING[@]} > 0 )) || die "Není co balit."
+
+rm -f "$OUT"
+zip -q -X "$OUT" "${EXISTING[@]}"
+
+# Pojistka: v zipu nesmí být nic tajného ani zbytečného.
+if bad=$(unzip -Z1 "$OUT" | grep -E '(^|/)\.env|(^|/)data/|\.db$|\.sqlite$|(^|/)tests/|compose\.local\.yaml'); then
+  rm -f "$OUT"
+  die "Zip by obsahoval zakázané soubory, smazán: $bad"
+fi
+ok "bez .env, data/, testů a compose.local.yaml"
+
+size=$(stat -c %s "$OUT" 2>/dev/null || stat -f %z "$OUT")
+(( size <= MAX_BYTES )) || die "Zip má $size B, VPS Centrum přijme nejvýš $MAX_BYTES B."
+
+rev=$(git rev-parse --short HEAD 2>/dev/null || echo "?")
+dirty=""; [[ -z "$(git status --porcelain -- "${PATHS[@]}")" ]] || dirty=" + necommitnuté změny"
+ok "$(unzip -Z1 "$OUT" | wc -l | tr -d ' ') souborů, $((size / 1024)) KiB, commit $rev$dirty"
+printf '\n%s%s%s → VPS Centrum → Docker aplikace → ZIP soubor (nová aplikace) nebo Redeploy.\n' \
+  "$bold" "$(pwd)/$OUT" "$reset"

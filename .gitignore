@@ -4,3 +4,4 @@ node_modules/
 .env.staging
 .claude/
 skills-lock.json
+*.zip

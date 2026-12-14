@@ -44,10 +44,13 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
   HTML se skládá na serveru, CSS je vložené do stránky, žádný JavaScript – jeden request
   na stránku, formulář funguje i bez JS.
 - **Databáze není v compose.** Běží na hostiteli (hlavním serveru), kde se zálohuje spolu
-  s ostatními databázemi. Kontejnery se k ní připojují přes unix socket hostitele
-  (`/var/run/mysqld` je připojený jako svazek), stejně jako Docker aplikace ve VPS Centru.
+  s ostatními databázemi. Kontejnery se k ní připojují přes unix socket hostitele.
+  Ve VPS Centru ho do služeb připojí samo (databázi připojíš k aplikaci ve webovém rozhraní),
+  na vlastním dockeru ho připojí `compose.local.yaml`.
 
-## Spuštění přes docker compose
+## Spuštění přes docker compose (vlastní server)
+
+Postup pro VPS Centrum je v [Provoz jako Docker aplikace ve VPS Centru](#provoz-jako-docker-aplikace-ve-vps-centru).
 
 1. Zkopíruj vzor proměnných a vyplň je (nebo je vygeneruj i s hesly
    [generátorem](https://chemix.github.io/nahranekodu/)):
@@ -57,6 +60,7 @@ Bun + MySQL/MariaDB, vanilla JS, žádné npm závislosti.
    ```
 
    ```sh
+   COMPOSE_FILE=compose.yaml:compose.local.yaml   # připojí socket hostitele (jen mimo VPS Centrum)
    DB_SOCKET=/var/run/mysqld/mysqld.sock   # socket MariaDB hostitele (výchozí hodnota)
    DB_USER=kalendar
    DB_PASSWORD=heslo
@@ -86,7 +90,8 @@ Při prvním startu se schéma doplní samo (viz [Schéma](#schéma)), stávají
 **Databáze:** připojení jde přes socket, takže MariaDB nemusí poslouchat na síti a uživateli
 DB stačí práva `@localhost`. TCP na `localhost` uvnitř kontejneru nefunguje (míří na kontejner,
 ne na hostitele) – když socket v kontejneru chybí, služba při startu vypíše
-`Socket … neexistuje a DB_HOST není nastavený`. Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
+`Socket … neexistuje a DB_HOST není nastavený` (na vlastním dockeru chybí v `.env` řádek
+`COMPOSE_FILE`, ve VPS Centru není k aplikaci připojená databáze). Porty 3000–3003 typicky schováš za reverzní proxy s HTTPS, každý na vlastní
 (sub)doménu (např. `check.nahranekodu.cz` → 3002). Proxy má posílat `X-Forwarded-Proto: https`,
 aby cookie dostaly příznak `Secure`, a `X-Forwarded-For` (nginx: `$proxy_add_x_forwarded_for`),
 aby ochrana přihlášení viděla skutečnou IP návštěvníka.
@@ -317,6 +322,7 @@ curl -b jar.txt -X PATCH localhost:3001/api/events/1 -d '{"is_public":false}'
 
 ```
 compose.yaml              služby admin, web, check, mail (jeden image), DB je externí
+compose.local.yaml        socket DB hostitele pro vlastní docker (ne pro VPS Centrum)
 compose.staging.yaml      lokální staging, porty 3101–3104 (DB přes socket)
 Dockerfile                image pro všechny služby (výchozí CMD = admin)
 .env.example              vzor proměnných pro compose
@@ -334,6 +340,7 @@ public/index.html, app.js, style.css, login.html   frontend administrace
 public/web.css            styly veřejného webu a kontroly vstupu (vkládají se do stránky)
 tests/integration.test.ts integrační test všech služeb (bun test)
 bin/deploy                kontroly, testy a push na origin
+bin/package_build         zip pro nahrání do VPS Centra (moje-akce.zip)
 bin/github                publikace na GitHub (main, gh-pages, tagy v*)
 ```
 
@@ -428,29 +435,66 @@ docker compose -f compose.staging.yaml logs -f
 
 ## Provoz jako Docker aplikace ve VPS Centru
 
-Podle [nápovědy](https://www.vas-hosting.cz/napoveda/docker-aplikace-ve-vps-centru) se aplikace
-k MariaDB připojuje **přes socket**: když v průvodci (krok Prostředí) vybereš databázi a zadáš
-heslo, VPS Centrum předá `DB_SOCKET=/var/run/mysqld/mysqld.sock`, `DB_HOST=localhost`,
-`DB_USER` = `DB_NAME` = název databáze a `DB_PASSWORD`. Aplikace použije socket (`DB_HOST`
-se uplatní jen, když socket chybí, a v kontejneru by skončil „Connection refused“).
-U existující aplikace jdou tyto řádky doplnit ručně v okně „Env proměnné“ – VPS Centrum je
-zapisuje do `.env` ve složce aplikace, odkud je čte i `compose.yaml`.
+Ověřeno 14. 12. 2026 na VPSC3 s Docker Compose (zip, všechny čtyři služby). Celý projekt je
+**jedna** Docker aplikace typu compose, ne čtyři.
 
-**Docker Compose** (zip s `compose.yaml` a kódem, protože služby mají `build`): běží všechny
-čtyři služby, každý port se na (sub)doménu mapuje tlačítkem „Mapovat“ v tabulce Služby.
-`compose.yaml` připojuje `/var/run/mysqld` z hostitele sám (jestli ho VPS Centrum u compose
-připojuje i bez toho, jsem neověřoval).
+1. **Databáze** – ve VPS Centru založ MariaDB databázi (uživatel = název databáze) a nastav
+   heslo. Nic do ní nenahrávej: tabulky vytvoří `migrate()` při prvním startu služeb.
+2. **Aplikace** – nová Docker aplikace, zdroj:
+   - **ZIP:** `bin/package_build` vytvoří `moje-akce.zip` (jen `Dockerfile`, `.dockerignore`,
+     `compose.yaml`, `src/`, `public/`; nikdy `.env`, `data/` ani `compose.local.yaml`).
+   - **Git:** veřejné repo `https://github.com/chemix/nahranekodu`, větev `main`
+     (soukromá repa VPS Centrum nepodporuje; tuhle cestu jsem zatím neověřoval).
 
-**Jen `Dockerfile`:**
-Výchozí `CMD` image spouští administraci
-(nastav `ADMIN_USER`, `ADMIN_PASSWORD`, `PUBLIC_URL`; `PORT` nastavuje platforma).
-Veřejný web, kontrola vstupu a fronta e-mailů jsou další aplikace ze stejného kódu s příkazem
-`bun src/web.ts`, `bun src/revizor.ts`, resp. `bun src/mailer.ts`
-(jestli jde příkaz ve VPS Centru přepsat, jsem neověřoval; jinak použij docker compose).
+   VPS Centrum najde `compose.yaml` a sestaví image samo (`build: .`).
+3. **Připoj k aplikaci databázi** ve webovém rozhraní. VPS Centrum pak předá `DB_SOCKET`,
+   `DB_USER`, `DB_NAME`, `DB_PASSWORD` a socket MariaDB připojí do všech služeb. Svazek
+   `/var/run/mysqld` v `compose.yaml` být nesmí – VPS Centrum ho odmítne („volume source …
+   resolves outside the application directory“) a aplikace se vůbec nevytvoří; proto je
+   jen v `compose.local.yaml` pro vlastní docker. Bez připojené databáze služby jen hlásí
+   `Socket … neexistuje` a restartují se.
+4. **Env proměnné** (okno „Env proměnné“, zapisuje je do `.env` ve složce aplikace; hesla
+   vygeneruje [generátor](https://chemix.github.io/nahranekodu/)). `PORT` ani `COMPOSE_FILE`
+   nenastavuj:
 
-Zip pro nahrání obsahuje jen kód – nikdy `.env` ani `data/`:
+   ```sh
+   ADMIN_USER=admin
+   ADMIN_PASSWORD=…
+   REVIZOR_PASSWORD=…
+   FRONTA_PASSWORD=…
+   PUBLIC_URL=https://akce.nahranekodu.cz   # finální https adresa webu, jde do e-mailů
+   SITE_TITLE=Moje akce
+   MAIL_TRANSPORT=log                       # nejdřív nasucho, viz krok 7
+   ```
+5. **Subdomény** – v tabulce Služby namapuj každý port na vlastní subdoménu (jde jen u
+   běžící služby): `web:3000` → `akce.`, `admin:3001` → `admin.`, `check:3002` → `check.`,
+   `mail:3003` → `mail.` (nebo `fronta.`). Subdoména, na které už je web, se musí výslovně
+   nahradit. Certifikát musí pokrývat všechny čtyři (wildcard `*.domena.cz` stačí); před
+   přesměrováním DNS jde testovat přes `https://akce.domena.cz.<server>.vas-server.cz`
+   (certifikát serveru, prohlížeč varuje).
+6. **Ověření** – v logu každé služby má být `… běží na … (DB …@socket /var/run/mysqld/…)`.
+   Pak: přihlášení do administrace → nová akce (zveřejnit) → registrace na webu (kód) →
+   e-mail ve frontě se štítkem „nasucho“ → revizor potvrdí příchod podle kódu.
+7. **E-maily naostro** – ve VPS Centru založ schránku a doplň **najednou**:
 
-```sh
-rm -f deploy.zip
-zip -r deploy.zip Dockerfile .dockerignore compose.yaml src public -x '*.DS_Store'
-```
+   ```sh
+   MAIL_TRANSPORT=smtp
+   MAIL_FROM="Moje akce <dopis@domena.cz>"   # musí to být ta schránka
+   SMTP_HOST=<server>.vas-server.cz
+   SMTP_PORT=465
+   SMTP_SECURE=tls
+   SMTP_USER=dopis@domena.cz
+   SMTP_PASSWORD=…
+   MAIL_REDIRECT_TO=ja@domena.cz             # na první test, pak smazat
+   ```
+
+   `SMTP_USER` bez `SMTP_PASSWORD` služba `mail` nepustí a hned skončí. Ověř SPF a DKIM domény.
+
+**Nová verze:** ZIP – nový `bin/package_build` a Redeploy (soubory ze zipu se přepíšou,
+chybějící se nemažou). Git – Redeploy stáhne aktuální stav větve. Env proměnné i data
+v databázi zůstanou; změna env proměnných kontejnery znovu vytvoří.
+
+**Jen `Dockerfile` (bez compose):** výchozí `CMD` spouští administraci. Veřejný web, kontrola
+vstupu a fronta by byly další aplikace ze stejného kódu s příkazem `bun src/web.ts`,
+`bun src/revizor.ts`, `bun src/mailer.ts` (jestli jde příkaz ve VPS Centru přepsat,
+jsem neověřoval) – compose je jednodušší.

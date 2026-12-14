@@ -6,8 +6,14 @@
 #   mail   fronta a odesílání e-mailů  → http://server:3003  (vlastní subdoména, např. fronta.nahranekodu.cz)
 #
 # Databáze v compose záměrně není: běží na hostiteli (zálohuje se spolu s ostatními
-# databázemi serveru). Kontejnery se k ní připojují přes unix socket hostitele (připojený
-# svazek), stejně jako Docker aplikace ve VPS Centru – TCP na localhost v kontejneru nefunguje.
+# databázemi serveru). Kontejnery se k ní připojují přes unix socket hostitele – TCP na
+# localhost v kontejneru nefunguje.
+#
+# Socket sem záměrně NENÍ připojený svazkem: VPS Centrum odmítne svazek mimo složku
+# aplikace („volume source … resolves outside the application directory“) a socket do
+# služeb připojí samo, když aplikaci ve webovém rozhraní připojíš databázi.
+# Lokálně (vlastní docker) socket připojuje compose.local.yaml – zapni ho v .env řádkem
+#   COMPOSE_FILE=compose.yaml:compose.local.yaml
 # Proměnné se berou z .env vedle tohoto souboru (vzor je v .env.example; ve VPS Centru
 # ho zapisuje okno „Env proměnné“).
 
@@ -21,8 +27,6 @@ x-app: &app
   build: .
   image: moje-akce:latest
   restart: unless-stopped
-  volumes:
-    - /var/run/mysqld:/var/run/mysqld
 
 services:
   admin:
